@@ -1,4 +1,4 @@
-import { TOOL_NAMES } from './tools.js';
+import { ALL_CALLABLE_TOOLS } from './tools.js';
 
 // A run file is a JSONL log of browser tool calls. Each line is one step:
 // the method, its params, and whether replay can reproduce it faithfully.
@@ -20,7 +20,7 @@ export function invalidRunFile(message: string): Error {
 }
 
 function checkMethod(value: unknown, index: number): string {
-  if (typeof value === 'string' && (TOOL_NAMES as readonly string[]).includes(value)) return value;
+  if (typeof value === 'string' && ALL_CALLABLE_TOOLS.has(value)) return value;
   throw invalidRunFile(`line ${index + 1} has an unknown method`);
 }
 

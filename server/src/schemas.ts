@@ -8,7 +8,41 @@ const pageInput = z.object({ tabId, revision, ref, selector }).passthrough();
 
 export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
   browser_connect: z.object({}),
-  browser_status: z.object({}),
+  browser_status: z.object({ action: z.enum(['status', 'connect', 'disconnect']).optional().describe('Action to perform (default "status").') }),
+  browser_tab: z.object({
+    action: z.enum(['list', 'open', 'close', 'focus']).describe('Tab operation to perform.'),
+    tabId,
+    url: z.string().url().optional().describe('Absolute URL to open (for action:"open").'),
+    newTab: z.boolean().optional().describe('Open in a separate background tab instead of reusing the live Automation tab.'),
+    full: z.boolean().optional().describe('Return raw tab objects instead of the compact summary (for action:"list").')
+  }),
+  browser_pointer: z.object({
+    action: z.enum(['move', 'click', 'drag']).describe('Pointer operation to perform.'),
+    tabId,
+    x: z.union([z.number(), z.string()]).optional(),
+    y: z.union([z.number(), z.string()]).optional(),
+    buttons: z.union([z.number().int(), z.string()]).optional(),
+    button: z.enum(['left', 'middle', 'right']).optional(),
+    clickCount: z.union([z.number().int().positive(), z.string()]).optional(),
+    from: z.object({ x: z.union([z.number(), z.string()]).optional(), y: z.union([z.number(), z.string()]).optional(), ref: z.string().optional() }).optional(),
+    to: z.object({ x: z.union([z.number(), z.string()]).optional(), y: z.union([z.number(), z.string()]).optional(), ref: z.string().optional() }).optional(),
+    revision,
+    steps: z.union([z.number().int().min(1).max(64), z.string()]).optional(),
+    scrollIntoView: z.boolean().optional(),
+    stealth: z.boolean().optional()
+  }),
+  browser_workspace: z.object({
+    action: z.enum(['info', 'select', 'write', 'read']).describe('Workspace operation to perform.'),
+    tabId,
+    range: z.string().optional(),
+    value: z.string().optional(),
+    values: z.union([z.array(z.array(z.union([z.string(), z.number(), z.boolean()]))), z.string()]).optional(),
+    replace: z.boolean().optional(),
+    gid: z.string().optional(),
+    sheets: z.boolean().optional(),
+    maxRows: z.union([z.number().int().min(1).max(1000), z.string()]).optional(),
+    maxCols: z.union([z.number().int().min(1).max(200), z.string()]).optional()
+  }),
   browser_tabs: z.object({ full: z.boolean().optional().describe('Return raw tab objects instead of the compact summary.') }),
   browser_open: z.object({
     url: z.string().url().describe('Absolute URL to open.'),
@@ -120,7 +154,8 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     tabId,
     selector,
     text: z.string().optional().describe('Page text to wait for (state defaults to "text").'),
-    state: z.enum(['visible', 'attached', 'text', 'dom_stable', 'network_idle', 'digest-changes']).optional().describe('Condition to wait for. "digest-changes" resolves when the AI-readable control digest changes.'),
+    state: z.enum(['visible', 'attached', 'text', 'dom_stable', 'network_idle', 'digest-changes', 'delay']).optional().describe('Condition to wait for. "digest-changes" resolves when the AI-readable control digest changes; "delay" pauses for milliseconds.'),
+    milliseconds: z.union([z.number().int().min(0).max(120000), z.string()]).optional().describe('Fixed pause duration in milliseconds (0-120000).'),
     timeoutMs: z.union([z.number().int().min(0).max(120000), z.string()]).optional().describe('Maximum time to wait in milliseconds (default 30000).'),
     stableMs: z.union([z.number().int().min(50).max(5000), z.string()]).optional().describe('Quiet window for dom_stable/network_idle in milliseconds.')
   }),
@@ -132,7 +167,7 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
   browser_cookies: z.object({ tabId, action: z.enum(['get', 'set', 'remove']), cookie: z.record(z.unknown()).optional() }),
   browser_storage: z.object({ tabId, area: z.enum(['local', 'session']).default('local'), action: z.enum(['get', 'set', 'remove']), key: z.string().optional(), value: z.unknown().optional() }),
   browser_evaluate: z.object({ tabId, expression: z.string().min(1).max(10000).describe('A single, small JavaScript expression (1-10000 characters) evaluated in the page MAIN world. Last resort: orient with browser_snapshot format:"digest" first, or this is refused with ORIENT_FIRST. Interactions belong in browser_act/browser_click/browser_fill — do not write multi-step scripts, helper libraries, or IIFEs here. With ref, the resolved element is available as `element`.'), fallback: z.string().min(1).describe('Required. One sentence naming what the extension tools could not give you; browser_evaluate is refused with FALLBACK_REQUIRED when this is missing.'), ref, revision, frameId: z.number().int().optional().describe('Optional. Target one subframe by frame ID (e.g. a cross-origin iframe composer). Discover IDs with browser_snapshot frames:true; subframe refs are prefixed <frameId>:eN.' ) }),
-  browser_instances: z.object({}),
+  browser_instances: z.object({ useId: z.string().optional().describe('Optional instance id to switch to; omit to list connected browser instances.') }),
   browser_use_instance: z.object({ id: z.string().describe('Instance id returned by browser_instances.') }),
   browser_disconnect: z.object({}),
   browser_workspace_info: z.object({ tabId }),

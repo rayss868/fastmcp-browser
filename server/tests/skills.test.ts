@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
-import { TOOL_NAMES } from '../dist/src/tools.js';
+import { ALL_CALLABLE_TOOLS, TOOL_NAMES } from '../dist/src/tools.js';
 
 // Skills ship with the repository in `skills/<name>/SKILL.md` so a clone (or a
 // GitHub reader) gets them too; copy or symlink the folder into a runtime's
@@ -56,7 +56,7 @@ test('skill bodies stay small enough to load cheaply', async () => {
 });
 
 test('skills only reference tools that exist in the registry', async () => {
-  const known = new Set<string>(TOOL_NAMES);
+  const known = ALL_CALLABLE_TOOLS;
   for (const { dir, text } of await skillEntries()) {
     // Match a bare tool name; the prefixed form `mcp__server__browser_x` would
     // otherwise capture the `browser_` part of the prefix.
@@ -68,8 +68,8 @@ test('skills only reference tools that exist in the registry', async () => {
 
 test('the Sheets and Docs skills are pointed at from the workspace tool description', async () => {
   const { getToolDefinitions } = await import('../dist/src/tools.js');
-  const info = getToolDefinitions().find(tool => tool.name === 'browser_workspace_info');
-  assert.ok(info, 'browser_workspace_info missing');
+  const info = getToolDefinitions().find(tool => tool.name === 'browser_workspace');
+  assert.ok(info, 'browser_workspace missing');
   assert.match(info!.description, /automating-google-sheets/);
   assert.match(info!.description, /automating-google-docs/);
 });

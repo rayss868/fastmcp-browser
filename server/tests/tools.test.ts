@@ -3,12 +3,12 @@ import { writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { callBrowserTool, getToolDefinitions, TOOL_NAMES } from '../dist/src/tools.js';
+import { ALL_CALLABLE_TOOLS, callBrowserTool, getToolDefinitions, TOOL_NAMES } from '../dist/src/tools.js';
 import { startRecording, stopRecording, recordingStatus } from '../dist/src/recorder.js';
 
 test('registry exposes only planned tool names', () => {
   assert.deepEqual(getToolDefinitions().map(tool => tool.name), [...TOOL_NAMES]);
-  assert.equal(TOOL_NAMES.length, 40);
+  assert.equal(TOOL_NAMES.length, 19);
 });
 
 test('browser_image reads an image by url or by the ref of an image element', () => {
@@ -23,16 +23,13 @@ test('browser_image reads an image by url or by the ref of an image element', ()
   assert.deepEqual(image.inputSchema.required, []);
 });
 
-test('browser_pointer_drag exposes scrollIntoView and describes viewport coordinates', () => {
+test('browser_run exposes steps and stopOnError for multi-step batching', () => {
   const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
-  const drag = byName.get('browser_pointer_drag');
-  assert.ok(drag, 'browser_pointer_drag missing from the registry');
-  const props = drag.inputSchema.properties as Record<string, { description?: string }>;
-  assert.ok(props.scrollIntoView?.description, 'browser_pointer_drag.scrollIntoView missing description');
-  // The engine is viewport-relative; the doc used to say "page coordinate", which
-  // sent callers to the wrong y for anything below the fold.
-  const from = props.from as unknown as { properties: Record<string, { description?: string }> };
-  assert.match(from.properties.x.description ?? '', /viewport/i);
+  const run = byName.get('browser_run');
+  assert.ok(run, 'browser_run missing from the registry');
+  const props = run.inputSchema.properties as Record<string, { description?: string }>;
+  assert.ok(props.steps?.description, 'browser_run.steps missing description');
+  assert.ok(props.stopOnError?.description, 'browser_run.stopOnError missing description');
 });
 
 test('browser_fill_form batches fields and an optional submit in one call', () => {
@@ -59,9 +56,6 @@ test('the digest is a snapshot format, not a standalone tool', () => {
   assert.ok(props.format?.enum?.includes('digest'), 'browser_snapshot.format must offer a digest mode');
   assert.match(String(props.format?.description), /digest/i);
   assert.match(snapshot.description, /digest/i, 'the snapshot description must steer toward the digest');
-  const act = byName.get('browser_act')!;
-  const actProps = act.inputSchema.properties as Record<string, { enum?: string[] }>;
-  assert.ok(actProps.refresh?.enum?.includes('digest'), 'browser_act.refresh must offer a digest mode');
 });
 
 test('a text read is a snapshot format, and screenshot is steered away from text pages', () => {
@@ -201,23 +195,20 @@ test('every tool ships an informative description', () => {
 
 test('documented tools expose described input schema properties', () => {
   const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
-  const open = byName.get('browser_open')!;
-  assert.equal(open.inputSchema.type, 'object');
-  assert.match(String((open.inputSchema.properties as Record<string, { description?: string }>).url?.description), /url/i);
-  assert.deepEqual(open.inputSchema.required, ['url']);
-  const openProps = open.inputSchema.properties as Record<string, { description?: string }>;
-  assert.match(String(openProps.newTab?.description), /separate background tab/i);
+  const tab = byName.get('browser_tab')!;
+  assert.equal(tab.inputSchema.type, 'object');
+  assert.deepEqual(tab.inputSchema.required, ['action']);
+  const tabProps = tab.inputSchema.properties as Record<string, { description?: string }>;
+  assert.match(String(tabProps.url?.description), /url/i);
+  assert.match(String(tabProps.newTab?.description), /separate background tab/i);
 
   const screenshot = byName.get('browser_screenshot')!;
   const screenshotProps = screenshot.inputSchema.properties as Record<string, { description?: string }>;
   assert.match(String(screenshotProps.fullPage?.description), /entire page/i);
 
-  const click = byName.get('browser_click')!;
-  const clickProps = click.inputSchema.properties as Record<string, { description?: string }>;
-  for (const field of ['tabId', 'ref', 'revision', 'selector']) {
-    assert.ok(clickProps[field]?.description, `browser_click.${field} missing description`);
-  }
-  assert.deepEqual(click.inputSchema.required, []);
+  const run = byName.get('browser_run')!;
+  const runProps = run.inputSchema.properties as Record<string, { description?: string }>;
+  assert.ok(runProps.steps?.description, 'browser_run.steps missing description');
 
   const snapshot = byName.get('browser_snapshot')!;
   const snapshotProps = snapshot.inputSchema.properties as Record<string, { description?: string }>;
@@ -225,13 +216,9 @@ test('documented tools expose described input schema properties', () => {
     assert.ok(snapshotProps[field]?.description, `browser_snapshot.${field} missing description`);
   }
 
-  const waitFor = byName.get('browser_wait_for')!;
-  const waitForProps = waitFor.inputSchema.properties as Record<string, { description?: string; enum?: string[] }>;
-  for (const field of ['selector', 'text', 'state', 'timeoutMs', 'stableMs']) {
-    assert.ok(waitForProps[field]?.description, `browser_wait_for.${field} missing description`);
-  }
-  assert.ok(waitForProps.state?.enum?.includes('digest-changes'), 'browser_wait_for.state must offer the digest-changes condition');
-  assert.deepEqual(waitFor.inputSchema.required, []);
+  const find = byName.get('browser_find')!;
+  const findProps = find.inputSchema.properties as Record<string, { description?: string }>;
+  assert.ok(findProps.text?.description, 'browser_find.text missing description');
 
   const evaluate = byName.get('browser_evaluate')!;
   const evaluateProps = evaluate.inputSchema.properties as Record<string, { description?: string }>;
@@ -240,30 +227,11 @@ test('documented tools expose described input schema properties', () => {
   assert.deepEqual(evaluate.inputSchema.required, ['expression', 'fallback']);
 });
 
-test('browser_pointer_drag exposes ref endpoints, steps, and stealth', () => {
-  // The page engine already accepted a ref endpoint, steps, and stealth, but the
-  // schema only allowed {x,y} endpoints and dropped the rest — so a drag from a
-  // ref (item -> drop target) or a smooth multi-step drag could not be requested.
-  const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
-  const drag = byName.get('browser_pointer_drag')!;
-  const props = drag.inputSchema.properties as Record<string, { description?: string; properties?: Record<string, { description?: string }> }>;
-  assert.ok(props.from?.properties?.ref?.description, 'from.ref missing from the drag schema');
-  assert.ok(props.to?.properties?.ref?.description, 'to.ref missing from the drag schema');
-  assert.ok(props.steps?.description, 'steps missing from the drag schema');
-  assert.ok(props.stealth?.description, 'stealth missing from the drag schema');
-  assert.deepEqual(drag.inputSchema.required, ['from', 'to']);
-});
-
-test('browser_wait is a plain delay that spans the full extension range', () => {
-  // The server schema capped milliseconds at 60000 while the extension already
-  // accepted 120000, so any longer pause was rejected and callers chained short
-  // waits instead of issuing one. Keep the two limits in step.
-  const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
-  const wait = byName.get('browser_wait')!;
-  const props = wait.inputSchema.properties as Record<string, { description?: string; maximum?: number }>;
-  assert.ok(props.milliseconds?.description, 'browser_wait.milliseconds missing description');
-  assert.equal(props.milliseconds?.maximum, 120000);
-  assert.deepEqual(wait.inputSchema.required, ['milliseconds']);
+test('browser_run supports calling internal single-step tools', () => {
+  assert.ok(ALL_CALLABLE_TOOLS.has('browser_act'));
+  assert.ok(ALL_CALLABLE_TOOLS.has('browser_pointer'));
+  assert.ok(ALL_CALLABLE_TOOLS.has('browser_scroll'));
+  assert.ok(ALL_CALLABLE_TOOLS.has('browser_wait_for'));
 });
 
 test('ranking and filter params documented in the tool docs exist in the schemas', () => {
@@ -278,19 +246,10 @@ test('ranking and filter params documented in the tool docs exist in the schemas
     assert.ok(props('browser_inventory')[field]?.description, `browser_inventory.${field} missing from the schema`);
   }
   assert.ok(props('browser_inventory').filter?.description, 'browser_inventory.filter missing from the schema');
-  assert.ok(props('browser_act').refresh?.description, 'browser_act.refresh missing from the schema');
 });
 
-test('registry documents the composite act and framework inspect tools', () => {
+test('registry documents the framework inspect tool', () => {
   const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
-  const act = byName.get('browser_act');
-  assert.ok(act, 'browser_act missing from the registry');
-  const actProps = act.inputSchema.properties as Record<string, { description?: string; enum?: string[] }>;
-  for (const field of ['action', 'ref', 'selector', 'value', 'key', 'waitAfter', 'waitState', 'timeoutMs', 'stableMs']) {
-    assert.ok(actProps[field]?.description, `browser_act.${field} missing description`);
-  }
-  assert.deepEqual(act.inputSchema.required, ['action']);
-  assert.ok(actProps.action?.enum?.includes('click'), 'browser_act.action missing the click option');
 
   const inspect = byName.get('browser_inspect');
   assert.ok(inspect, 'browser_inspect missing from the registry');
@@ -505,17 +464,13 @@ test('browser_run rejects an unknown or nested method before acting', async () =
   );
 });
 
-test('registry documents instance selection tools', () => {
+test('registry documents instance selection via browser_instances', () => {
   const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
   const instances = byName.get('browser_instances');
   assert.ok(instances, 'browser_instances missing from registry');
   assert.match(instances.description, /profile|instance/i);
-  const use = byName.get('browser_use_instance');
-  assert.ok(use, 'browser_use_instance missing from registry');
-  assert.equal(use.inputSchema.type, 'object');
-  assert.deepEqual(use.inputSchema.required, ['id']);
-  const idProps = use.inputSchema.properties as Record<string, { description?: string }>;
-  assert.ok(idProps.id?.description, 'browser_use_instance.id missing description');
+  const props = instances.inputSchema.properties as Record<string, { description?: string }>;
+  assert.ok(props.useId?.description, 'browser_instances.useId missing description');
 });
 
 test('instance tools are served by the bridge without extension forwarding', async () => {

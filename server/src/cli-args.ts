@@ -1,5 +1,5 @@
 import { failure } from './client.js';
-import { TOOL_NAMES } from './tools.js';
+import { ALL_CALLABLE_TOOLS } from './tools.js';
 
 export const HELP = `Usage: node dist/src/cli.js <tool> [json-object]
        npm run call -- <tool> [json-object]
@@ -106,7 +106,7 @@ export function parseArgs(args: string[]): { method: string; params: Record<stri
   if (args.length === 1 && args[0] === '--help') return undefined;
   if (args.length < 1 || args.length > 2) throw failure('INVALID_ARGUMENT', 'Expected a tool name and optional JSON object. Use --help for usage.');
   const [method, json] = args;
-  if (!TOOL_NAMES.includes(method as typeof TOOL_NAMES[number])) throw failure('INVALID_ARGUMENT', `Unknown tool: ${method}`);
+  if (!ALL_CALLABLE_TOOLS.has(method)) throw failure('INVALID_ARGUMENT', `Unknown tool: ${method}`);
   let params: unknown = {};
   if (json !== undefined) {
     try { params = JSON.parse(json); } catch { throw failure('INVALID_ARGUMENT', 'Parameters must be a valid JSON object'); }

@@ -10,6 +10,37 @@ is the source of truth for what changed in each version.
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
+### Added
+
+- **Cross-origin iframe support without CDP.**
+  - `manifest.chromium.json` and `manifest.firefox.json` now inject
+    `src/content/engine.js` across all frames (`all_frames: true`,
+    `match_about_blank: true`), while keeping fingerprint patches top-frame only.
+  - `browser_inspect` and `browser_evaluate` accept an optional `frameId` to
+    target subframes directly.
+
+### Changed
+
+- **Streamlined MCP tool registry from 40 to 19 tools.**
+  - Consolidated `browser_connect` / `browser_disconnect` into `browser_status`,
+    `browser_tabs` / `browser_open` / `browser_close` / `browser_focus` into
+    `browser_tab`, `browser_use_instance` into `browser_instances`, and
+    `browser_workspace_*` into `browser_workspace`.
+  - Moved single-step action tools (`browser_act`, `browser_pointer`,
+    `browser_scroll`, `browser_wait_for`, and legacy `browser_click`/`browser_fill`/etc.)
+    out of `TOOL_NAMES` into `ALL_CALLABLE_TOOLS` so AI agents batch multi-step
+    workflows through `browser_run` and `browser_fill_form` without losing any
+    capability or breaking CLI/replay compatibility.
+
+### Fixed
+
+- **`browser_find` banner & regex matching.**
+  - `find()` in `extension/src/content/snapshot.js` now matches against
+    `role + name + path` (ancestor path) and respects `caseSensitive: true`
+    for regex queries.
+
 ## [0.9.0] - 2026-11-20
 
 ### Added

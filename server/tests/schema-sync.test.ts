@@ -65,9 +65,4 @@ test('browser_scroll accepts element targets as well as raw deltas', () => {
   for (const key of ['x', 'y', 'ref', 'selector', 'revision', 'intoView']) {
     assert.ok(scroll[key], `browser_scroll.${key} missing from the Zod schema`);
   }
-  const jsonScroll = getToolDefinitions().find(tool => tool.name === 'browser_scroll')!;
-  const jsonProps = jsonScroll.inputSchema.properties as Record<string, { description?: string }>;
-  for (const key of ['x', 'y', 'ref', 'selector', 'revision', 'intoView']) {
-    assert.ok(jsonProps[key]?.description, `browser_scroll.${key} missing from the JSON schema`);
-  }
 });

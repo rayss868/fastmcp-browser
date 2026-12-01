@@ -354,14 +354,16 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
     for (const element of orderedCandidates(options)) {
       const role = semantics.role(element);
       const name = semantics.name(element);
-      if (!matcher(`${role} ${name}`.toLowerCase())) continue;
+      const path = describePath(element);
+      const target = `${role} ${name} ${path}`;
+      if (!matcher(hasText ? target.toLowerCase() : target)) continue;
       total += 1;
       if (matches.length >= limit) continue;
       matches.push({
         ref: refs.refFor(element, 'e', { role, name, index: 0 }),
         role,
         name,
-        path: describePath(element)
+        path
       });
     }
     return bounded({
