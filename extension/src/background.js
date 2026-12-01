@@ -127,11 +127,16 @@ async function token() {
 
 async function inject(tabId, target = {}) {
   // Fingerprint patches must land in MAIN world first so page JS sees them.
+  // Fingerprint patches are top-frame only: a subframe has no reason to see them
+  // and injecting there multiplies the cost of every call.
   try {
-    await api.scripting.executeScript({ target: { tabId, ...target }, world: 'MAIN', files: fingerprintFiles });
+    await api.scripting.executeScript({ target: { tabId, frameIds: target.frameIds ?? [0] }, world: 'MAIN', files: fingerprintFiles });
   } catch {
     // Firefox < 128 or older Chromium may not support world: 'MAIN' — skip gracefully.
   }
+  // The engine must reach every frame the target asks for: a composer, a payment
+  // widget or an ad iframe renders its controls in a subframe the top document
+  // cannot see, and a snapshot that only reads frame 0 reports an empty page.
   await api.scripting.executeScript({ target: { tabId, ...target }, files: contentFiles });
 }
 

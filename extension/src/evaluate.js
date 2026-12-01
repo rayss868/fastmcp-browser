@@ -7,12 +7,13 @@ function evaluationError(message, code = 'INVALID_ARGUMENT', retryable = false) 
 }
 
 export function createPageEvaluator({ scripting, inject, attribute = REF_ATTRIBUTE, maxResultBytes = MAX_RESULT_BYTES } = {}) {
-  async function refToken(tabId, ref, revision) {
-    await inject(tabId);
+  async function refToken(tabId, ref, revision, frameId = null) {
+    const target = frameId !== null ? { frameIds: [frameId] } : {};
+    await inject(tabId, target);
     let results;
     try {
       results = await scripting.executeScript({
-        target: { tabId },
+        target: { tabId, ...target },
         func: (refArg, revisionArg, attr) => {
           try {
             const engine = globalThis.__fastMcp;
@@ -57,15 +58,17 @@ export function createPageEvaluator({ scripting, inject, attribute = REF_ATTRIBU
       if (!expression || expression.length > MAX_EXPRESSION_LENGTH) throw evaluationError('Expression must contain 1-10000 characters.');
 
       const ref = typeof params?.ref === 'string' && params.ref ? params.ref : null;
+      const frameId = typeof params?.frameId === 'number' ? params.frameId : null;
+      const target = frameId !== null ? { frameIds: [frameId] } : {};
       // The ref store lives in the isolated world next to the content engine,
       // but eval only works in the page MAIN world, so the resolved element is
       // handed across worlds through a temporary DOM attribute.
-      const token = ref ? await refToken(tabId, ref, params?.revision) : null;
+      const token = ref ? await refToken(tabId, ref, params?.revision, frameId) : null;
 
       let results;
       try {
         results = await scripting.executeScript({
-          target: { tabId },
+          target: { tabId, ...target },
           // MAIN world: the extension CSP forbids unsafe-eval in the isolated
           // world, so eval only works when the *page's* CSP allows it. A strict
           // page policy (nonce + strict-dynamic, no 'unsafe-eval') makes every eval
@@ -133,14 +136,16 @@ export function createPageEvaluator({ scripting, inject, attribute = REF_ATTRIBU
       const tabId = Number(params?.tabId);
       if (!Number.isInteger(tabId)) throw evaluationError('tabId is required for browser_inspect.');
       const ref = typeof params?.ref === 'string' && params.ref ? params.ref : null;
+      const frameId = typeof params?.frameId === 'number' ? params.frameId : null;
       const selector = typeof params?.selector === 'string' && params.selector.trim() ? params.selector.trim() : null;
       if (!ref && !selector) throw evaluationError('browser_inspect needs a ref or a selector.');
-      const token = ref ? await refToken(tabId, ref, params?.revision) : null;
+      const token = ref ? await refToken(tabId, ref, params?.revision, frameId) : null;
+      const target = frameId !== null ? { frameIds: [frameId] } : {};
 
       let results;
       try {
         results = await scripting.executeScript({
-          target: { tabId },
+          target: { tabId, ...target },
           world: 'MAIN',
           // A selector skips the ref store entirely, so browser_inspect stays usable
           // on pages whose DOM churns or whose CSP forbids eval -- the two cases that

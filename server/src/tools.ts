@@ -243,7 +243,8 @@ const schemas: Record<string, JsonSchema> = {
     ref: REF,
     revision: REVISION,
     selector: SELECTOR,
-    path: { type: 'string', description: 'Optional dot-path read from the resolved element (e.g. "props.children").' }
+    path: { type: 'string', description: 'Optional dot-path read from the resolved element (e.g. "props.children").' },
+    frameId: { type: 'integer', description: 'Optional. Target one subframe by frame ID (e.g. a cross-origin iframe composer). Discover IDs with browser_snapshot frames:true; subframe refs are prefixed <frameId>:eN.' }
   }),
   browser_scroll: object({ tabId: TAB_ID, x: NUM, y: { type: 'number', description: 'Vertical scroll delta in CSS pixels.' }, ref: REF, revision: REVISION, selector: SELECTOR, intoView: { type: 'boolean', description: 'With ref or selector, scroll the element to the middle of its nearest scrollable container (not just the window). Use this to reach an element below the fold instead of guessing a y delta.' } }),
   browser_wait: object({ tabId: TAB_ID, milliseconds: { type: 'integer', minimum: 0, maximum: 120000, description: 'Pause duration in milliseconds (0-120000).' } }, ['milliseconds']),
@@ -267,7 +268,8 @@ const schemas: Record<string, JsonSchema> = {
     expression: { type: 'string', minLength: 1, maxLength: 10000, description: 'A single, small JavaScript expression (1-10000 characters) evaluated in the page MAIN world. Last resort: orient with browser_snapshot format:"digest" first, or this is refused with ORIENT_FIRST. Interactions belong in browser_act/browser_click/browser_fill — do not write multi-step scripts, helper libraries, or IIFEs here. With ref, the resolved element is bound as `element`; a function expression is called with it.' },
     fallback: { type: 'string', minLength: 1, description: 'Required. One sentence naming what the extension tools (browser_snapshot format:"digest", browser_inventory, browser_find, browser_inspect) could not give you. browser_evaluate is refused with FALLBACK_REQUIRED when this is missing.' },
     ref: REF,
-    revision: REVISION
+    revision: REVISION,
+    frameId: { type: 'integer', description: 'Optional. Target one subframe by frame ID (e.g. a cross-origin iframe composer). Discover IDs with browser_snapshot frames:true; subframe refs are prefixed <frameId>:eN.' }
   }, ['expression', 'fallback']),
   browser_instances: object({}),
   browser_use_instance: object({ id: { type: 'string', description: 'Instance id returned by browser_instances.' } }, ['id']),
