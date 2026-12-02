@@ -971,11 +971,31 @@ function screenshotTarget(input = {}) { const element = input.ref || input.selec
 // Where the page sits in its scroll range, cheap enough to attach to every
 // read. belowFold is the lazy-load signal: the model learns content still
 // exists past the viewport instead of assuming the snapshot showed everything.
+// Where the page sits in its scroll range. On a container-scrolled SPA the
+// document is exactly one viewport tall and the real content lives in an inner
+// scroller, so reading only window/document reported pageHeight === viewport and
+// belowFold:false on a page with thousands of pixels still below. Fall back to
+// the largest scrollable element when it holds more content than the document.
 function pageGeometry() {
   const root = document.documentElement;
-  const scrollY = Number(window.scrollY) || 0;
   const viewportHeight = Number(window.innerHeight) || 0;
-  const pageHeight = Math.max(Number(root?.scrollHeight) || 0, Number(document.body?.scrollHeight) || 0);
+  let scrollY = Number(window.scrollY) || 0;
+  let pageHeight = Math.max(Number(root?.scrollHeight) || 0, Number(document.body?.scrollHeight) || 0);
+
+  let best = null;
+  let bestArea = 0;
+  for (const node of document.querySelectorAll('div, section, main')) {
+    if (!isScrollable(node)) continue;
+    const area = (Number(node.clientHeight) || 0) * (Number(node.clientWidth) || 0);
+    if (area > bestArea) { best = node; bestArea = area; }
+  }
+  if (best) {
+    const containerHeight = Number(best.scrollHeight) || 0;
+    if (containerHeight > pageHeight) {
+      scrollY = Math.max(scrollY, Number(best.scrollTop) || 0);
+      pageHeight = containerHeight;
+    }
+  }
   return { scrollY, viewportHeight, pageHeight, belowFold: pageHeight > scrollY + viewportHeight + 1 };
 }
 

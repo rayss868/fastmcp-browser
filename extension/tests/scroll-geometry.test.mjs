@@ -29,7 +29,10 @@ const container = {
 
 globalThis.document = {
   title: 'Fixture',
-  querySelectorAll: () => nodes,
+  // The scroller must be reachable from a plain element query too: pageGeometry
+  // looks up the largest scrollable element, which is how it discovers a
+  // container that the one-viewport-tall document hides.
+  querySelectorAll: selector => (String(selector).includes('div') ? [container] : nodes),
   querySelector: () => null,
   getElementById: () => null,
   documentElement: { scrollHeight: 900 },
@@ -76,9 +79,9 @@ test('scroll always reports geometry so lazy-load state is visible', () => {
 
   assert.equal(typeof result.geometry.scrollY, 'number');
   assert.equal(result.geometry.viewportHeight, 700);
-  assert.equal(result.geometry.pageHeight, 900);
-  // 900 - 0 - 700 = 200px of content still below the fold: the model should not
-  // conclude the snapshot covered everything.
+  // The inner container holds 4000px of content behind a 900px-tall document,
+  // so the container height is the honest page height.
+  assert.equal(result.geometry.pageHeight, 4000);
   assert.equal(result.geometry.belowFold, true);
 });
 
@@ -89,6 +92,16 @@ test('a no-op delta comes back with moved:false and a hint, never a silent y:0',
   assert.equal(result.moved, false);
   assert.equal(typeof result.hint, 'string');
   assert.ok(result.hint.length > 0);
+});
+
+test('geometry reads the inner scroller when the document is only one viewport tall', () => {
+  // Container-scrolled SPA: document.scrollHeight === innerHeight, so the old
+  // pageGeometry reported belowFold:false while thousands of pixels of content
+  // still waited below inside the list container.
+  container.scrollTop = 0;
+  const result = engine.scroll({ y: 0 });
+  assert.equal(result.geometry.pageHeight, 4000, 'pageHeight must come from the inner scroller');
+  assert.equal(result.geometry.belowFold, true, 'content still waits below the fold');
 });
 
 test('a ref target reports movement of its scroll container, not the window', () => {

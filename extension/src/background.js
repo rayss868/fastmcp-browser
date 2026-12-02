@@ -213,15 +213,15 @@ async function probePageLiveness(tabId) {
 // but its result was dropped" from "nothing happened". It reads the engine's
 // ref revision plus a structural checksum of the interactive catalog — both
 // are synchronous and finish in a few milliseconds, so Chrome never has a
-// long promise to capture. Never throws.
+// long promise to capture. Scroll offsets are included because a pure scroll
+// moves no catalog entry, yet it absolutely landed. Never throws.
 function fingerprintPage(tabId) {
   return api.scripting.executeScript({
     target: { tabId },
     func: () => {
       const engine = globalThis.__fastMcp;
-      if (!engine) return null;
       try {
-        const entries = engine.catalogEntries({ limit: 400 }) ?? [];
+        const entries = engine?.catalogEntries?.({ limit: 400 }) ?? [];
         // Names + roles only: enough to notice a menu opening / modal showing
         // without hashing the whole DOM.
         let sum = 0;
@@ -229,7 +229,29 @@ function fingerprintPage(tabId) {
           const text = `${entry?.role ?? ''}|${entry?.name ?? ''}`;
           for (let i = 0; i < text.length; i += 1) sum = (sum * 31 + text.charCodeAt(i)) | 0;
         }
-        return { revision: engine.state?.revision ?? 0, count: entries.length, sum };
+        // The largest scrollable element stands in for "did the page move".
+        let scrollTop = 0;
+        let scrollLeft = 0;
+        let bestArea = 0;
+        for (const node of document.querySelectorAll('div, section, main')) {
+          const style = getComputedStyle(node);
+          if (!/auto|scroll/.test(`${style.overflowY ?? ''} ${style.overflowX ?? ''}`)) continue;
+          if ((node.scrollHeight || 0) <= (node.clientHeight || 0) + 1 && (node.scrollWidth || 0) <= (node.clientWidth || 0) + 1) continue;
+          const area = (node.clientHeight || 0) * (node.clientWidth || 0);
+          if (area > bestArea) {
+            bestArea = area;
+            scrollTop = node.scrollTop || 0;
+            scrollLeft = node.scrollLeft || 0;
+          }
+        }
+        const winTop = Number(window.scrollY) || 0;
+        return {
+          revision: engine?.state?.revision ?? 0,
+          count: entries.length,
+          sum,
+          scrollTop: Math.max(scrollTop, winTop),
+          scrollLeft
+        };
       } catch {
         return null;
       }
@@ -239,8 +261,8 @@ function fingerprintPage(tabId) {
 
 // Verify whether a silent failure on a live page still had an effect. Callers
 // shoot before the action and after it; any movement in ref revision, catalog
-// size, or catalog checksum means the page reacted, and the AI must not replay
-// the click. Returns { landed: true, ... } or null when it cannot tell.
+// size, catalog checksum, or scroll offset means the page reacted, and the AI
+// must not replay the click. Returns { landed: true, ... } or null.
 async function detectLanding(before, tabId) {
   if (!before) return null;
   await delay(NAVIGATION_GRACE_MS);
@@ -248,7 +270,9 @@ async function detectLanding(before, tabId) {
   if (!after) return null;
   const moved = after.revision !== before.revision
     || after.count !== before.count
-    || after.sum !== before.sum;
+    || after.sum !== before.sum
+    || (after.scrollTop ?? 0) !== (before.scrollTop ?? 0)
+    || (after.scrollLeft ?? 0) !== (before.scrollLeft ?? 0);
   if (!moved) return null;
   return {
     landed: true,
