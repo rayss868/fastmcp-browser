@@ -1258,7 +1258,7 @@ function pageState() {
   return { url: location.href, title: document.title, revision: state.revision, ...state.pageStore.summary() };
 }
 
-window.__fastMcp = { snapshot, inventory, catalog: discovery.catalog, catalogEntries: discovery.catalogEntries, find, resolve, locate, targetOf, applySelect, actionClick, fill, fillForm, press, select, wait, waitFor, act, digest, screenshotTarget, imageSource, scroll, pointer, upload, network, workspaceInfo, workspaceSelect, workspaceWrite, workspaceRead, pageState, stealth: stealthLayer, stealthConfig, state };
+window.__fastMcp = { snapshot, inventory, catalog: discovery.catalog, catalogEntries: discovery.catalogEntries, find, resolve, locate, targetOf, applySelect, actionClick, fill, fillForm, press, select, wait, waitFor, act, digest, screenshotTarget, imageSource, scroll, pageMetrics: pageGeometry, pointer, upload, network, workspaceInfo, workspaceSelect, workspaceWrite, workspaceRead, pageState, stealth: stealthLayer, stealthConfig, state };
 if (!state.observer) {
   // Re-injection would otherwise stack one observer per MCP call.
   state.observer = new MutationObserver(() => {

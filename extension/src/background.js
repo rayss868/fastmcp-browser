@@ -448,6 +448,7 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
       if (name === 'browser_upload') return engine.upload(input, input.files);
       if (name === 'browser_network') return engine.network(input);
       if (name === 'browser_scroll') return engine.scroll(input);
+      if (name === 'browser_pageMetrics') return { geometry: engine.pageMetrics(), count: (engine.catalogEntries?.({ limit: 400 }) ?? []).length };
       if (name === 'browser_pointer_move') return engine.pointer({ ...input, type: 'pointermove' });
       if (name === 'browser_pointer_click') return engine.pointer({ ...input, type: 'pointerclick' });
       if (name === 'browser_pointer_drag') {
@@ -537,6 +538,76 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
     new Error(`Page returned no result for ${method}; the tab may be navigating, frozen by Memory Saver, or crashed. Injected layer: ${layer}. Probe: ${probe ?? 'n/a'}. ${wokenFlag ? 'The tab was woken but still did not answer — re-run browser_snapshot and retry.' : 'Retry the call; the extension will wake a frozen tab automatically.'}`),
     { code: 'TAB_NOT_ACCESSIBLE', retryable: !ACTION_METHODS.has(method) }
   );
+}
+
+// Scroll until the page stops growing. Virtualised lists (LinkedIn's
+// certifications view, long feeds) render one batch at a time and only respond
+// to further scrolling, so a single scroll followed by a read returns whatever
+// happened to be mounted. Each pass scrolls a small step, lets the container
+// settle, and measures both page height and the interactive-catalog size; three
+// consecutive passes with no growth means the end is reached.
+async function scrollUntilStable(tabId, params) {
+  const stepY = Math.max(100, Math.min(Number(params.stepY) || 600, 3000));
+  const maxIterations = Math.max(1, Math.min(Number(params.maxIterations) || 30, 100));
+  const settleMs = Math.max(150, Math.min(Number(params.settleMs) || 400, 3000));
+  const neededStable = 3;
+
+  let stable = 0;
+  let previous = null;
+  const growth = [];
+  let lastScroll = null;
+  let iterations = 0;
+
+  for (let i = 0; i < maxIterations; i += 1) {
+    iterations = i + 1;
+    try {
+      lastScroll = await callPage(tabId, 'browser_scroll', { ...params, untilStable: undefined, stepY: undefined, maxIterations: undefined, settleMs: undefined, y: stepY, ref: undefined, selector: undefined, intoView: undefined }, 1);
+    } catch {
+      // A dropped scroll on a live page still usually moved it; keep going and
+      // let the next metrics read decide.
+    }
+    await delay(settleMs);
+
+    const metrics = await api.scripting.executeScript({
+      target: { tabId },
+      func: () => {
+        const engine = globalThis.__fastMcp;
+        if (!engine) return null;
+        try {
+          return { geometry: engine.pageMetrics(), count: (engine.catalogEntries?.({ limit: 400 }) ?? []).length };
+        } catch {
+          return null;
+        }
+      }
+    }).then(hit => hit?.[0]?.result ?? null).catch(() => null);
+
+    if (!metrics) { stable += 1; if (stable >= neededStable) break; continue; }
+    const height = Number(metrics.geometry?.pageHeight) || 0;
+    if (previous && height <= previous.height && metrics.count <= previous.count) {
+      stable += 1;
+      if (stable >= neededStable) { previous = { height, count: metrics.count }; break; }
+    } else {
+      stable = 0;
+    }
+    if (!previous || height > previous.height || metrics.count > previous.count) {
+      growth.push({ iteration: iterations, pageHeight: height, count: metrics.count });
+    }
+    previous = { height, count: metrics.count };
+  }
+
+  return {
+    moved: Boolean(lastScroll?.moved),
+    container: Boolean(lastScroll?.container),
+    iterations,
+    stableAtEnd: stable >= neededStable,
+    finalPageHeight: previous?.height ?? null,
+    finalElementCount: previous?.count ?? null,
+    growth,
+    geometry: previous ? { pageHeight: previous.height } : null,
+    note: stable >= neededStable
+      ? `Scrolled ${iterations} pass(es); the page stopped growing after ${previous?.count ?? 0} interactive elements.`
+      : `Hit the ${maxIterations}-pass cap before the page stopped growing; raise maxIterations if content still appears below.`
+  };
 }
 
 async function waitForPage(tabId, params) {
@@ -954,6 +1025,9 @@ async function visualSnapshot(params) {
 async function command(method, params) {
   const pageMethods = ['browser_snapshot', 'browser_find', 'browser_inventory', 'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_fill_form', 'browser_wait', 'browser_scroll', 'browser_pointer_move', 'browser_pointer_click', 'browser_pointer_drag', 'browser_act', 'browser_evaluate', 'browser_upload', 'browser_workspace_info', 'browser_workspace_select', 'browser_workspace_write', 'browser_workspace_read', 'browser_state'];
   if (method === 'browser_wait_for') return waitForPage(Number(params.tabId), params);
+  // untilStable is a background-side loop, not a single page call: it repeats
+  // scroll + settle + measure until the virtualised list stops growing.
+  if (method === 'browser_scroll' && params.untilStable === true) return scrollUntilStable(Number(params.tabId), params);
   if (method === 'browser_snapshot' && params.frames === true) return snapshotFrames(Number(params.tabId), params);
   if (method === 'browser_snapshot' && params.mode === 'visual') return visualSnapshot(params);
   // Sheets values never reach the DOM, so the CSV export (cookie-authenticated

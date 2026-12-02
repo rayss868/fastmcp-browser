@@ -215,6 +215,19 @@ test('TAB_NOT_ACCESSIBLE carries injection-layer diagnostics for debugging', asy
   assert.ok(background.includes('injectLayer') || background.includes('layer ') || background.includes('Injected layer:') || background.includes('"not-injected"') || background.includes('"empty-after-injection"') || background.includes('"returned"'), 'background must surface the injection layer');
 });
 
+test('browser_scroll untilStable loops in the background until the list stops growing', async () => {
+  // Virtualised lists render one batch per scroll, so a single scroll plus a
+  // read returns only the mounted batch. The loop must be background-side so
+  // each page call stays short enough to survive Chrome's promise capture.
+  const background = await read('../src/background.js');
+  const engine = await read('../src/content/engine.js');
+  assert.ok(background.includes('async function scrollUntilStable('), 'background must own the untilStable loop');
+  assert.ok(background.includes("params.untilStable === true"), 'the loop must be routed before the generic page call');
+  assert.ok(background.includes('neededStable'), 'the loop must require consecutive stable passes');
+  assert.ok(background.includes('finalElementCount'), 'the loop must report the final element count');
+  assert.ok(engine.includes('pageMetrics: pageGeometry'), 'the engine must expose pageMetrics for the loop to measure');
+});
+
 test('actions compare a pre-action fingerprint and report hinted success when the page moved', async () => {
   // Heavy SPAs like LinkedIn fire long waitFor calls inside engine.act().
   // Chrome sometimes drops that promise capture mid-render-tick even though

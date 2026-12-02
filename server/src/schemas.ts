@@ -150,7 +150,11 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     ref,
     revision,
     selector,
-    intoView: z.boolean().optional().describe('With ref or selector, scroll the element to the middle of the viewport (its nearest scrollable container is used, not just the window).')
+    intoView: z.boolean().optional().describe('With ref or selector, scroll the element to the middle of the viewport (its nearest scrollable container is used, not just the window).'),
+    untilStable: z.boolean().optional().describe('Scroll repeatedly until a virtualised list stops growing (three passes with no increase in page height or interactive-element count), then return { iterations, stableAtEnd, finalPageHeight, finalElementCount, growth }. Use this for long lists that render one batch at a time and then read the page — a single scroll followed by a read returns only the batch that happened to be mounted.'),
+    stepY: z.union([z.number(), z.string()]).optional().describe('With untilStable, the vertical step per pass in CSS pixels (default 600).'),
+    maxIterations: z.union([z.number().int().min(1).max(100), z.string()]).optional().describe('With untilStable, the pass cap (default 30, max 100).'),
+    settleMs: z.union([z.number(), z.string()]).optional().describe('With untilStable, how long each pass waits for the batch to render (default 400 ms).')
   }),
   browser_wait: z.object({ tabId, milliseconds: z.union([z.number().int().min(0).max(120000), z.string()]).describe('Pause duration in milliseconds (0-120000).') }),
   browser_wait_for: z.object({
