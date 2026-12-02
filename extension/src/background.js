@@ -544,8 +544,9 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
 // certifications view, long feeds) render one batch at a time and only respond
 // to further scrolling, so a single scroll followed by a read returns whatever
 // happened to be mounted. Each pass scrolls a small step, lets the container
-// settle, and measures both page height and the interactive-catalog size; three
-// consecutive passes with no growth means the end is reached.
+// settle, and measures page height, interactive-catalog size, and scroll
+// position. Growth can pause between virtualised batches, so only stop after
+// three no-growth passes that also prove the scroller is at its physical end.
 async function scrollUntilStable(tabId, params) {
   const stepY = Math.max(100, Math.min(Number(params.stepY) || 600, 3000));
   const maxIterations = Math.max(1, Math.min(Number(params.maxIterations) || 30, 100));
@@ -574,39 +575,52 @@ async function scrollUntilStable(tabId, params) {
         const engine = globalThis.__fastMcp;
         if (!engine) return null;
         try {
-          return { geometry: engine.pageMetrics(), count: (engine.catalogEntries?.({ limit: 400 }) ?? []).length };
+          const geometry = engine.pageMetrics();
+          const catalog = engine.catalogEntries?.({ limit: 400 }) ?? [];
+          const scroller = [...document.querySelectorAll('div, section, main')]
+            .filter(node => /auto|scroll/.test(`${getComputedStyle(node).overflowY ?? ''} ${getComputedStyle(node).overflowX ?? ''}`))
+            .filter(node => (node.scrollHeight || 0) > (node.clientHeight || 0) + 1 || (node.scrollWidth || 0) > (node.clientWidth || 0) + 1)
+            .sort((a, b) => (b.clientHeight * b.clientWidth) - (a.clientHeight * a.clientWidth))[0];
+          const scrollTop = Number(scroller?.scrollTop ?? window.scrollY) || 0;
+          const maxScrollTop = scroller
+            ? Math.max(0, (Number(scroller.scrollHeight) || 0) - (Number(scroller.clientHeight) || 0))
+            : Math.max(0, (Number(geometry.pageHeight) || 0) - (Number(geometry.viewportHeight) || 0));
+          return { geometry, count: catalog.length, scrollTop, maxScrollTop, atEnd: scrollTop >= maxScrollTop - 2 };
         } catch {
           return null;
         }
       }
     }).then(hit => hit?.[0]?.result ?? null).catch(() => null);
 
-    if (!metrics) { stable += 1; if (stable >= neededStable) break; continue; }
+    if (!metrics) { stable = 0; continue; }
     const height = Number(metrics.geometry?.pageHeight) || 0;
     if (previous && height <= previous.height && metrics.count <= previous.count) {
       stable += 1;
-      if (stable >= neededStable) { previous = { height, count: metrics.count }; break; }
+      if (stable >= neededStable && metrics.atEnd) {
+        previous = { height, count: metrics.count, scrollTop: metrics.scrollTop, maxScrollTop: metrics.maxScrollTop, atEnd: metrics.atEnd };
+        break;
+      }
     } else {
       stable = 0;
     }
     if (!previous || height > previous.height || metrics.count > previous.count) {
       growth.push({ iteration: iterations, pageHeight: height, count: metrics.count });
     }
-    previous = { height, count: metrics.count };
+    previous = { height, count: metrics.count, scrollTop: metrics.scrollTop, maxScrollTop: metrics.maxScrollTop, atEnd: metrics.atEnd };
   }
 
   return {
     moved: Boolean(lastScroll?.moved),
     container: Boolean(lastScroll?.container),
     iterations,
-    stableAtEnd: stable >= neededStable,
+    stableAtEnd: stable >= neededStable && previous?.atEnd === true,
     finalPageHeight: previous?.height ?? null,
     finalElementCount: previous?.count ?? null,
     growth,
     geometry: previous ? { pageHeight: previous.height } : null,
-    note: stable >= neededStable
-      ? `Scrolled ${iterations} pass(es); the page stopped growing after ${previous?.count ?? 0} interactive elements.`
-      : `Hit the ${maxIterations}-pass cap before the page stopped growing; raise maxIterations if content still appears below.`
+    note: stable >= neededStable && previous?.atEnd
+      ? `Scrolled ${iterations} pass(es); the page reached its scroll end with ${previous?.count ?? 0} interactive elements.`
+      : `Hit the ${maxIterations}-pass cap before the scroller reached its end; raise maxIterations or check the scroll container.`
   };
 }
 

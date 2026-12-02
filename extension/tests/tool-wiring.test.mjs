@@ -225,6 +225,8 @@ test('browser_scroll untilStable loops in the background until the list stops gr
   assert.ok(background.includes("params.untilStable === true"), 'the loop must be routed before the generic page call');
   assert.ok(background.includes('neededStable'), 'the loop must require consecutive stable passes');
   assert.ok(background.includes('finalElementCount'), 'the loop must report the final element count');
+  assert.ok(background.includes('metrics.atEnd'), 'stable passes must not stop before the scroller reaches its edge');
+  assert.ok(background.includes('maxScrollTop'), 'the metrics probe must report the physical scroll limit');
   assert.ok(engine.includes('pageMetrics: pageGeometry'), 'the engine must expose pageMetrics for the loop to measure');
 });
 
