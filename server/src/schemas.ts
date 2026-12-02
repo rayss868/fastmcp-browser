@@ -62,11 +62,13 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     format: z.enum(['compact', 'digest', 'text', 'markdown', 'aria']).optional().describe('compact: one line per element instead of a JSON array. digest: only the interactive controls with refs and their value/checked/disabled state, kept warm as the DOM settles — the light way to orient before acting. text: the rendered text of the detected main content, the light way to read a page\'s words without a screenshot. markdown: the main content as structured markdown (headings, lists, links, tables) — the best read for a content page, roughly 80% fewer tokens than HTML. aria: a hierarchical YAML-style tree (indentation = nesting), like Playwright\'s aria snapshot, when the grouping of controls matters.'),
     includeText: z.boolean().optional().describe('With format:"digest", also attach the page text (same as format:"text") in one call. Off by default so the warm digest stays cheap.'),
     maxChars: z.union([z.number().int().min(200).max(100000), z.string()]).optional().describe('Cap on characters returned by format:"text", format:"markdown", or includeText (default 20000).'),
+    offset: z.union([z.number().int().min(0), z.string()]).optional().describe('Character offset for paginating format:"text", format:"markdown", or includeText (use nextOffset from a truncated read).'),
     maxNameChars: z.union([z.number().int().min(40).max(100000), z.string()]).optional().describe('Raise the per-element name cap for this call (default 160). A text-heavy page keeps its whole body in one block element (main, article), so the default truncates it in compact and full formats; set this higher to read that block in place instead of format:"text".'),
     delta: z.boolean().optional().describe('Return only what changed since the previous snapshot on this tab (added/removed/changed controls) instead of the whole element list. The first delta call returns the full snapshot and sets the baseline; later calls are cheap, for polling loops.'),
     outline: z.boolean().optional().describe('With format:"text" or "markdown", include a compact heading outline (h1-h6) for orientation. On by default; pass false to drop it.'),
     outlineLimit: z.union([z.number().int().min(1).max(200), z.string()]).optional().describe('Maximum headings in the outline (default 50).'),
     frames: z.boolean().optional().describe('Merge snapshots from every readable frame; subframe refs are prefixed <frameId>:eN.'),
+    frameId: z.union([z.number().int(), z.string()]).optional().describe('Target one specific subframe by frame ID to read its text, markdown, digest, or elements directly.'),
     mode: z.enum(['visual']).optional().describe('Return a viewport screenshot with numbered boxes over each candidate plus a mark→ref coordinate map.'),
     goal: z.string().optional().describe('Short phrase describing the objective; candidates are ranked by relevance so a limit cuts from the most relevant end.'),
     keywords: z.array(z.string()).optional().describe('Extra relevance terms used with goal when ranking candidates.'),
@@ -81,6 +83,7 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     goal: z.string().optional().describe('Short phrase describing the objective; ranks matches by relevance.'),
     keywords: z.array(z.string()).optional().describe('Extra relevance terms used with goal when ranking matches.'),
     relevantOnly: z.boolean().optional().describe('Drop matches that do not relate to goal/keywords.'),
+    frameId: z.union([z.number().int(), z.string()]).optional().describe('Optional. Target one subframe by frame ID.'),
     selector
   }),
   browser_inventory: z.object({

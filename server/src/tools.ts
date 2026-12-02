@@ -199,11 +199,13 @@ const schemas: Record<string, JsonSchema> = {
     format: { type: 'string', enum: ['compact', 'digest', 'text', 'markdown', 'aria'], description: 'compact: one line per element instead of a JSON array. digest: only the interactive controls with refs and their value/checked/disabled state, kept warm as the DOM settles — the light way to orient before acting. text: the rendered text of the detected main content, the light way to read a page\'s words without a screenshot. markdown: the main content as structured markdown (headings, lists, links, tables) — the best read for a content page, roughly 80% fewer tokens than HTML. aria: a hierarchical YAML-style tree (indentation = nesting) like Playwright\'s aria snapshot, when the grouping of controls matters.' },
     includeText: { type: 'boolean', description: 'With format:"digest", also attach the page text (same as format:"text") in one call. Off by default so the warm digest stays cheap.' },
     maxChars: { type: 'integer', minimum: 200, maximum: 100000, description: 'Cap on characters returned by format:"text", format:"markdown", or includeText (default 20000).' },
+    offset: { type: 'integer', minimum: 0, description: 'Character offset for paginating format:"text", format:"markdown", or includeText (use nextOffset from a truncated read).' },
     maxNameChars: { type: 'integer', minimum: 40, maximum: 100000, description: 'Raise the per-element name cap for this call (default 160). A text-heavy page keeps its whole body in one block element (main, article), so the default truncates it in compact and full formats; set this higher to read that block in place instead of format:"text".' },
     delta: { type: 'boolean', description: 'Return only what changed since the previous snapshot on this tab (added/removed/changed controls) instead of the whole element list. The first delta call returns the full snapshot and sets the baseline; later calls are cheap, for polling loops.' },
     outline: { type: 'boolean', description: 'With format:"text" or "markdown", include a compact heading outline (h1-h6) for orientation. On by default; pass false to drop it.' },
     outlineLimit: { type: 'integer', minimum: 1, maximum: 200, description: 'Maximum headings in the outline (default 50).' },
     frames: { type: 'boolean', description: 'Merge snapshots from every readable frame; subframe refs are prefixed <frameId>:eN so actions route back to that frame.' },
+    frameId: { type: 'integer', description: 'Target one specific subframe by frame ID to read its text, markdown, digest, or elements directly.' },
     mode: { type: 'string', enum: ['visual'], description: 'Return a viewport screenshot with numbered boxes over each candidate plus a mark→ref coordinate map for canvas/WebGL targets.' },
     goal: GOAL,
     keywords: { type: 'array', items: { type: 'string' }, description: 'Extra relevance terms used with goal when ranking candidates.' },
@@ -284,6 +286,7 @@ const schemas: Record<string, JsonSchema> = {
     goal: GOAL,
     keywords: { type: 'array', items: { type: 'string' }, description: 'Extra relevance terms used with goal when ranking matches.' },
     relevantOnly: RELEVANT_ONLY,
+    frameId: { type: 'integer', description: 'Optional. Target one subframe by frame ID.' },
     selector: SELECTOR
   }),
   browser_inspect: object({

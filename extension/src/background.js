@@ -300,7 +300,9 @@ async function wakeTab(tabId) {
 
 async function callPage(tabId, method, params, attempt = 0, woken = false) {
   const frame = splitFrameRef(params?.ref);
-  const frameTarget = frame.frameId === null ? {} : { frameIds: [frame.frameId] };
+  const explicitFrameId = Number.isInteger(Number(params?.frameId)) && params?.frameId !== undefined && params?.frameId !== null && params?.frameId !== '' ? Number(params.frameId) : null;
+  const targetFrameId = frame.frameId !== null ? frame.frameId : explicitFrameId;
+  const frameTarget = targetFrameId === null ? {} : { frameIds: [targetFrameId] };
   const effective = frame.frameId === null ? params : { ...params, ref: frame.ref };
   // An action can navigate the tab and tear the content script down mid-call,
   // which surfaces as "no result, no error". Capture the URL first so that case
@@ -783,7 +785,9 @@ async function drawMarks(dataUrl, marks, viewport) {
 
 async function visualSnapshot(params) {
   const tabId = Number(params.tabId);
-  const snapshot = await callPage(tabId, 'browser_snapshot', { ...params, mode: undefined, frames: undefined, boundingBox: true });
+  const snapshot = params.frames === true
+    ? await snapshotFrames(tabId, { ...params, mode: undefined, boundingBox: true })
+    : await callPage(tabId, 'browser_snapshot', { ...params, mode: undefined, frames: undefined, boundingBox: true });
   const tab = await api.tabs.get(tabId);
   await ensureWindowRenderable(api, tab.windowId);
   // captureVisibleTab grabs the window's visible tab, not the named one, so a

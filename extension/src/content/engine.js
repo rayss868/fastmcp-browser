@@ -273,13 +273,17 @@ function clampChars(value) {
   return Math.max(200, Math.min(Number.isFinite(requested) ? requested : MAX_PAGE_TEXT_CHARS, 100000));
 }
 
-function boundedText(collapsed, maxChars) {
-  const lines = collapsed.split('\n');
+function boundedText(collapsed, maxChars, offset = 0) {
+  const start = Math.max(0, Math.min(Number.isFinite(Number(offset)) ? Math.floor(Number(offset)) : 0, collapsed.length));
+  const sliced = start > 0 ? collapsed.slice(start) : collapsed;
+  const lines = sliced.split('\n');
   const truncatedByLines = lines.length > MAX_PAGE_TEXT_LINES;
-  let text = truncatedByLines ? lines.slice(0, MAX_PAGE_TEXT_LINES).join('\n') : collapsed;
+  let text = truncatedByLines ? lines.slice(0, MAX_PAGE_TEXT_LINES).join('\n') : sliced;
   const truncatedByChars = text.length > maxChars;
   if (truncatedByChars) text = text.slice(0, maxChars);
-  return { text, truncated: truncatedByLines || truncatedByChars, charCount: collapsed.length };
+  const truncated = truncatedByLines || truncatedByChars;
+  const nextOffset = truncated ? start + text.length : null;
+  return { text, truncated, charCount: collapsed.length, offset: start, ...(nextOffset !== null ? { nextOffset } : {}) };
 }
 
 // The text read the agent should reach for instead of a screenshot. The root is
@@ -292,7 +296,7 @@ function pageText(options = {}) {
   // nav that textContent would include, so it matches what the page shows.
   const raw = typeof root.innerText === 'string' ? root.innerText : (root.textContent ?? '');
   const collapsed = String(raw).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
-  return boundedText(collapsed, clampChars(options.maxChars));
+  return boundedText(collapsed, clampChars(options.maxChars), options.offset);
 }
 
 // Structured markdown of the main content: headings, lists, links, and tables
@@ -301,7 +305,7 @@ function pageText(options = {}) {
 function pageMarkdown(options = {}) {
   const root = findReadableRoot(document) ?? document.body;
   const markdown = root ? toMarkdown(root) : '';
-  return boundedText(markdown, clampChars(options.maxChars));
+  return boundedText(markdown, clampChars(options.maxChars), options.offset);
 }
 
 // Shared shape for the text and markdown reads: outline for orientation, an
