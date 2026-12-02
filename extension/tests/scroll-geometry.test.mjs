@@ -91,6 +91,33 @@ test('a no-op delta comes back with moved:false and a hint, never a silent y:0',
   assert.ok(result.hint.length > 0);
 });
 
+test('a ref target reports movement of its scroll container, not the window', () => {
+  // LinkedIn's certifications list renders inside a scrollable container that
+  // the window-level check never sees: window.scrollY stays 0 while the list
+  // really moves. The old code read that as moved:false and the caller retried
+  // a scroll that had already worked.
+  const inner = { ...container, scrollTop: 0, parentElement: container };
+  container.scrollTop = 0;
+  const target = {
+    tagName: 'DIV', role: null, text: 'Certification', isConnected: true,
+    parentElement: inner,
+    getAttribute: () => null,
+    getBoundingClientRect: () => ({ x: 0, y: 0, width: 10, height: 10 }),
+    textContent: 'Certification',
+    scrollIntoView() { container.scrollTop = 250; }
+  };
+  const originalQuerySelector = globalThis.document.querySelector;
+  globalThis.document.querySelector = selector => (selector === '#cert' ? target : originalQuerySelector.call(globalThis.document, selector));
+  try {
+    const result = engine.scroll({ selector: '#cert' });
+    assert.equal(result.moved, true, 'the container moved, so the scroll succeeded');
+    assert.equal(result.container, true, 'the caller learns a container, not the window, moved');
+    assert.equal(result.y, 250, 'the reported offset is the container scrollTop');
+  } finally {
+    globalThis.document.querySelector = originalQuerySelector;
+  }
+});
+
 test('a ref/selector target scrolls via scrollIntoView', () => {
   let called = null;
   const target = {

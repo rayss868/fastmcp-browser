@@ -988,10 +988,37 @@ function isScrollable(node) {
     || (Number(node.scrollWidth) || 0) > (Number(node.clientWidth) || 0) + 1;
 }
 
+// Walk up from a specific node looking for the nearest scrollable ancestor that
+// still has room left to move in the requested direction. A page like LinkedIn's
+// certifications view scrolls inside a list container, and the element the
+// caller named sits inside that container: walking up from it finds the scroller
+// even when the viewport center lands on a fixed header that never scrolls.
+function scrollableAncestor(start, dx = 0, dy = 0) {
+  let node = start;
+  while (node) {
+    if (isScrollable(node)) {
+      if (dx === 0 && dy === 0) return node;
+      const roomY = dy > 0
+        ? (Number(node.scrollHeight) || 0) - (Number(node.scrollTop) || 0) - (Number(node.clientHeight) || 0)
+        : (Number(node.scrollTop) || 0);
+      const roomX = dx > 0
+        ? (Number(node.scrollWidth) || 0) - (Number(node.scrollLeft) || 0) - (Number(node.clientWidth) || 0)
+        : (Number(node.scrollLeft) || 0);
+      const hasRoom = (dy === 0 || roomY > 1) && (dx === 0 || roomX > 1);
+      if (hasRoom) return node;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
 // SPA pages like LinkedIn scroll inside a container, not the window, so
-// window.scrollBy silently no-ops. Walk up from the focused element or the
-// viewport center to find the element that actually can scroll.
-function findScrollable() {
+// window.scrollBy silently no-ops. Prefer an ancestor of the given start node,
+// then the focused element, then the viewport center, and finally the largest
+// scrollable element on the page.
+function findScrollable(startNode = null) {
+  const fromAncestor = startNode ? scrollableAncestor(startNode) : null;
+  if (fromAncestor) return fromAncestor;
   for (const start of [document.activeElement, document.elementFromPoint?.(Math.floor((Number(window.innerWidth) || 0) / 2), Math.floor((Number(window.innerHeight) || 0) / 2)) ?? null]) {
     let node = start;
     while (node) {
@@ -1009,37 +1036,108 @@ function findScrollable() {
   return best;
 }
 
-function scroll(input = {}) {
-  if (input.stealth) {
-    return stealthLayer.humanScroll.scroll(null, input.y ?? 0, input.x ?? 0)
-      .then(() => ({ x: window.scrollX, y: window.scrollY, moved: true, revision: state.revision, stealth: true, geometry: pageGeometry() }));
+// Move a specific scroll container and report whether it actually moved.
+// Offsets are assigned directly rather than going through scrollBy: that call
+// has two incompatible signatures across engines (options object vs dx/dy) and
+// a mismatch silently yields NaN, which then reads as "moved" while the page
+// stayed put. Assignment is clamped by the browser and always observable.
+function scrollNodeBy(node, dx, dy) {
+  if (!node) return { moved: false, before: { top: 0, left: 0 }, after: { top: 0, left: 0 } };
+  const beforeTop = Number(node.scrollTop) || 0;
+  const beforeLeft = Number(node.scrollLeft) || 0;
+  // Clamp to the real scroll range up front: a browser clamps an over-scroll
+  // assignment, but the value must match what the element actually held so a
+  // park-at-the-edge no-op is reported as untouched rather than as movement.
+  const maxTop = Math.max(0, (Number(node.scrollHeight) || 0) - (Number(node.clientHeight) || 0));
+  const maxLeft = Math.max(0, (Number(node.scrollWidth) || 0) - (Number(node.clientWidth) || 0));
+  const targetTop = Math.max(0, Math.min(beforeTop + dy, maxTop));
+  const targetLeft = Math.max(0, Math.min(beforeLeft + dx, maxLeft));
+  try {
+    node.scrollTop = targetTop;
+    node.scrollLeft = targetLeft;
+  } catch {
+    // A non-writable offset: leave the node alone and report no movement.
   }
+  const afterTop = Number(node.scrollTop) || 0;
+  const afterLeft = Number(node.scrollLeft) || 0;
+  return {
+    moved: afterTop !== beforeTop || afterLeft !== beforeLeft,
+    before: { top: beforeTop, left: beforeLeft },
+    after: { top: afterTop, left: afterLeft }
+  };
+}
+
+function scroll(input = {}) {
   const target = input.ref || input.selector ? targetOf(input) : null;
+  const dx = Number(input.x) || 0;
+  const dy = Number(input.amount) || Number(input.y) || 0;
+
+  if (input.stealth) {
+    // A wheel event lands wherever the pointer currently is, so on a container-
+    // scrolled SPA it can report success while nothing moved. Compare the
+    // container offsets before and after and report the real movement.
+    const scroller = findScrollable(target) ?? document.scrollingElement ?? document.documentElement;
+    const beforeTop = Number(scroller?.scrollTop) || 0;
+    return stealthLayer.humanScroll.scroll(scroller === document.documentElement ? null : scroller, dy, dx)
+      .then(() => {
+        const afterTop = Number(scroller?.scrollTop) || 0;
+        const moved = afterTop !== beforeTop || (Number(scroller?.scrollLeft) || 0) !== 0;
+        const result = {
+          x: Number(scroller?.scrollLeft) || window.scrollX,
+          y: afterTop,
+          moved,
+          revision: state.revision,
+          stealth: true,
+          geometry: pageGeometry()
+        };
+        if (!moved) result.hint = 'Stealth wheel events did not move the nearest scroll container; the pointer may sit outside it or the range is at its edge.';
+        state.pageStore?.noteScroll(result.x, result.y);
+        return result;
+      });
+  }
+
   if (target) {
-    const beforeX = window.scrollX;
-    const beforeY = window.scrollY;
+    // scrollIntoView pans the window, but on a container-scrolled SPA it pans
+    // the container instead — and window.scrollY stays 0 either way, which the
+    // old check read as failure. Read the nearest scrollable ancestor too.
+    const scroller = scrollableAncestor(target, 0, 1) ?? scrollableAncestor(target);
+    const before = scroller
+      ? { top: Number(scroller.scrollTop) || 0, left: Number(scroller.scrollLeft) || 0 }
+      : { top: window.scrollY, left: window.scrollX };
     target.scrollIntoView?.({ block: input.intoView === false ? 'nearest' : 'center' });
-    const moved = window.scrollX !== beforeX || window.scrollY !== beforeY;
-    const result = { x: window.scrollX, y: window.scrollY, moved, geometry: pageGeometry(), revision: state.revision };
-    if (!moved) result.hint = 'scrollIntoView did not move the window; the element may already be visible inside a scrollable container.';
+    const after = scroller
+      ? { top: Number(scroller.scrollTop) || 0, left: Number(scroller.scrollLeft) || 0 }
+      : { top: window.scrollY, left: window.scrollX };
+    const moved = after.top !== before.top || after.left !== before.left;
+    const result = {
+      x: scroller ? after.left : window.scrollX,
+      y: scroller ? after.top : window.scrollY,
+      moved,
+      geometry: pageGeometry(),
+      revision: state.revision
+    };
+    if (scroller) result.container = true;
+    if (!moved) result.hint = 'The element did not move within any scroll container; it may already be fully visible or its container is at its edge.';
+    state.pageStore?.noteScroll(result.x, result.y);
     return result;
   }
-  const dx = Number(input.x) || 0;
-  const dy = Number(input.y) || 0;
+
   const beforeX = window.scrollX;
   const beforeY = window.scrollY;
   window.scrollBy?.(dx, dy);
   let moved = window.scrollX !== beforeX || window.scrollY !== beforeY;
   let container = false;
   let hint = null;
+  let x = window.scrollX;
+  let y = window.scrollY;
   if (!moved && (dx !== 0 || dy !== 0)) {
     const scroller = findScrollable();
     if (scroller) {
-      const scrollerBeforeX = scroller.scrollLeft;
-      const scrollerBeforeY = scroller.scrollTop;
-      scroller.scrollBy?.(dx, dy);
-      moved = scroller.scrollLeft !== scrollerBeforeX || scroller.scrollTop !== scrollerBeforeY;
+      const step = scrollNodeBy(scroller, dx, dy);
+      moved = step.moved;
       container = true;
+      x = step.after.left;
+      y = step.after.top;
       hint = moved
         ? 'The window did not scroll; the page scrolls inside a container, which was scrolled instead.'
         : 'Neither the window nor the nearest scrollable container moved; the scroll range is likely already at its edge.';
@@ -1047,7 +1145,7 @@ function scroll(input = {}) {
       hint = 'The window did not scroll and no scrollable container was found; the visible content may already be complete, or the scrollable area lives in an iframe.';
     }
   }
-  const result = { x: window.scrollX, y: window.scrollY, moved, geometry: pageGeometry(), revision: state.revision };
+  const result = { x, y, moved, geometry: pageGeometry(), revision: state.revision };
   if (container) result.container = true;
   if (hint) result.hint = hint;
   state.pageStore?.noteScroll(result.x, result.y);
