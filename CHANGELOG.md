@@ -18,6 +18,7 @@ is the source of truth for what changed in each version.
 ### Changed
 
 - **Late SPA navigations recognized for actions.** A React pushState landing a few ms after an action's own call already came back empty used to be misreported as a dead tab. After the first check the code waits 250 ms and checks once more; a late route change is still treated as a landed action returning `navigated: true`.
+- **Silent-render drops on heavy SPAs now surface a *hinted success* instead of `TAB_NOT_ACCESSIBLE`.** On pages like LinkedIn's certifications view, `engine.act()` can spend its full 3 s `waitFor(dom_stable)` while React keeps mutating the DOM; Chrome sometimes discards that long promise capture mid-render-tick even though the click already landed. The extension now snapshots a cheap synchronous page fingerprint (ref revision + catalog size + checksum) before every action. When the post-action result comes back empty but the fingerprint moved afterward, it returns a `landed` success with a note so the AI reads the new state rather than double-firing the click or giving up.
 
 ## [0.10.0] - 2026-12-01
 

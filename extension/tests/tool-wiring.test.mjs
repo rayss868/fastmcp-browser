@@ -215,6 +215,21 @@ test('TAB_NOT_ACCESSIBLE carries injection-layer diagnostics for debugging', asy
   assert.ok(background.includes('injectLayer') || background.includes('layer ') || background.includes('Injected layer:') || background.includes('"not-injected"') || background.includes('"empty-after-injection"') || background.includes('"returned"'), 'background must surface the injection layer');
 });
 
+test('actions compare a pre-action fingerprint and report hinted success when the page moved', async () => {
+  // Heavy SPAs like LinkedIn fire long waitFor calls inside engine.act().
+  // Chrome sometimes drops that promise capture mid-render-tick even though
+  // the click already landed, which surfaced as TAB_NOT_ACCESSIBLE while the
+  // UI already moved. The background now captures a synchronous page
+  // fingerprint before the action and re-reads it afterward; if revision,
+  // catalog size, or checksum moved it reports a landed success so the AI
+  // does not double-click.
+  const background = await read('../src/background.js');
+  assert.ok(background.includes('fingerprintPage'), 'background must own a page-fingerprint helper');
+  assert.ok(background.includes('detectLanding'), 'background must use the landing detector');
+  assert.ok(background.includes('beforeFingerprint'), 'callPage must capture the pre-action fingerprint');
+  assert.ok(background.includes('await detectLanding(beforeFingerprint, tabId)'), 'the landing probe must compare before vs after');
+});
+
 test('browser_image is wired from the router through the page engine and background fetch', async () => {
   const router = await read('../src/router.js');
   const background = await read('../src/background.js');

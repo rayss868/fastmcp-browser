@@ -209,6 +209,55 @@ async function probePageLiveness(tabId) {
   }
 }
 
+// Cheap synchronous fingerprint of the page, used to tell "the action landed
+// but its result was dropped" from "nothing happened". It reads the engine's
+// ref revision plus a structural checksum of the interactive catalog — both
+// are synchronous and finish in a few milliseconds, so Chrome never has a
+// long promise to capture. Never throws.
+function fingerprintPage(tabId) {
+  return api.scripting.executeScript({
+    target: { tabId },
+    func: () => {
+      const engine = globalThis.__fastMcp;
+      if (!engine) return null;
+      try {
+        const entries = engine.catalogEntries({ limit: 400 }) ?? [];
+        // Names + roles only: enough to notice a menu opening / modal showing
+        // without hashing the whole DOM.
+        let sum = 0;
+        for (const entry of entries) {
+          const text = `${entry?.role ?? ''}|${entry?.name ?? ''}`;
+          for (let i = 0; i < text.length; i += 1) sum = (sum * 31 + text.charCodeAt(i)) | 0;
+        }
+        return { revision: engine.state?.revision ?? 0, count: entries.length, sum };
+      } catch {
+        return null;
+      }
+    }
+  }).then(hit => hit?.[0]?.result ?? null).catch(() => null);
+}
+
+// Verify whether a silent failure on a live page still had an effect. Callers
+// shoot before the action and after it; any movement in ref revision, catalog
+// size, or catalog checksum means the page reacted, and the AI must not replay
+// the click. Returns { landed: true, ... } or null when it cannot tell.
+async function detectLanding(before, tabId) {
+  if (!before) return null;
+  await delay(NAVIGATION_GRACE_MS);
+  const after = await fingerprintPage(tabId);
+  if (!after) return null;
+  const moved = after.revision !== before.revision
+    || after.count !== before.count
+    || after.sum !== before.sum;
+  if (!moved) return null;
+  return {
+    landed: true,
+    before,
+    after,
+    note: 'The action changed the page, but its result was dropped in flight. Verify with a fresh snapshot instead of repeating the action.'
+  };
+}
+
 // Chrome Memory Saver freezes background tabs, and a minimized window keeps
 // every tab in it frozen; injected code then never runs and executeScript
 // comes back empty. Restore the window and bring the tab forward so the page
@@ -338,6 +387,12 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
     wokenFlag = true;
   }
   const urlBefore = ACTION_METHODS.has(method) ? (await tabInfo(tabId))?.url ?? null : null;
+  // A synchronous page fingerprint taken before the action. If the action later
+  // returns empty, comparing the post-action fingerprint against this one tells
+  // us whether the page actually reacted — a landed action whose result was
+  // dropped is not the same as a frozen tab, and re-clicking it would fire
+  // the side effect twice.
+  const beforeFingerprint = ACTION_METHODS.has(method) ? await fingerprintPage(tabId) : null;
   let result;
   try {
     await inject(tabId, frameTarget);
@@ -444,6 +499,16 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
   const probe = layer === 'empty-after-injection'
     ? await probePageLiveness(tabId)
     : null;
+  // Heavy SPAs are the main victim: continuous React mutations keep
+  // act()'s waitFor(dom_stable) busy for its full timeout, and Chrome can drop
+  // that long promise capture mid-render-tick even though the click had
+  // already landed. Compare a cheap synchronous page fingerprint taken just
+  // before the action with one taken now: movement means the page reacted, so
+  // report a hinted success instead of pushing the caller into a re-click.
+  if (layer === 'empty-after-injection' && ACTION_METHODS.has(method)) {
+    const landed = await detectLanding(beforeFingerprint, tabId);
+    if (landed) return { ...landed, method };
+  }
   throw Object.assign(
     new Error(`Page returned no result for ${method}; the tab may be navigating, frozen by Memory Saver, or crashed. Injected layer: ${layer}. Probe: ${probe ?? 'n/a'}. ${wokenFlag ? 'The tab was woken but still did not answer — re-run browser_snapshot and retry.' : 'Retry the call; the extension will wake a frozen tab automatically.'}`),
     { code: 'TAB_NOT_ACCESSIBLE', retryable: !ACTION_METHODS.has(method) }

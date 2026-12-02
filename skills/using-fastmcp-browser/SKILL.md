@@ -94,7 +94,7 @@ are often ignored.
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `TAB_NOT_ACCESSIBLE` | Frozen tab, minimized window, late SPA navigation, or a dead renderer. Read the `Injected layer:` and `Probe:` suffix the error carries | Retry once — the extension wakes frozen tabs and re-checks late navigations automatically. `Probe: alive(...)` with still-failing actions means the renderer works but this call did not: open the target in a fresh tab (`browser_tab action:"open" newTab:true`) instead of retrying in place |
+| `TAB_NOT_ACCESSIBLE` | Frozen tab, minimized window, late SPA navigation, or a dropped-render failure on heavy SPAs. Read the `Injected layer:`, `Probe:`, and `Landing:` suffixes the error carries | Retry once — the extension wakes frozen tabs, re-checks late navigations, and on silent-render drops compares a pre-action catalog fingerprint. If the page moved despite the drop, it returns a landed success; otherwise reopen the page fresh (`browser_tab action:"open" newTab:true`) |
 | `STALE_REF` / `ELEMENT_NOT_FOUND` | Node replaced by a rerender | Take a fresh snapshot; the same ref may auto-recover |
 | `ORIENT_FIRST` | `browser_evaluate` before any page read | Run `browser_snapshot` `format:"digest"` first |
 | `FALLBACK_REQUIRED` | `browser_evaluate` without a reason | Name what the read tools could not give you |
