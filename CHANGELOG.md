@@ -10,6 +10,15 @@ is the source of truth for what changed in each version.
 
 ## [Unreleased]
 
+### Added
+
+- **`browser_run` per-step latency.** Each step now carries `latencyMs: <number>` so a slow or timing-out call is visible without re-running the sequence.
+- **`TAB_NOT_ACCESSIBLE` diagnostics.** When an injected call returns no result, the error now includes the injection layer (`not-injected`, `returned`, `engine-threw`, `empty-after-injection`) and, when applicable, a lightweight liveness probe (`alive(...)`) so agents can distinguish a frozen tab from a stale SPA renderer.
+
+### Changed
+
+- **Late SPA navigations recognized for actions.** A React pushState landing a few ms after an action's own call already came back empty used to be misreported as a dead tab. After the first check the code waits 250 ms and checks once more; a late route change is still treated as a landed action returning `navigated: true`.
+
 ## [0.10.0] - 2026-12-01
 
 ### Added

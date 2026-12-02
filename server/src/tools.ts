@@ -568,13 +568,16 @@ export async function callBrowserTool(bridge: BrowserBridge, name: string, param
       const stepParams = raw && typeof raw.params === 'object' && raw.params !== null && !Array.isArray(raw.params)
         ? raw.params as Record<string, unknown>
         : {};
+      // Wall time per step, so a slow or timing-out step in a batch is visible
+      // without re-running the whole sequence to time it.
+      const startedAt = Date.now();
       try {
         const result = await callBrowserTool(bridge, method as (typeof TOOL_NAMES)[number], pinRunTab(method, { ...route, ...stepParams }, pinnedTab));
         pinnedTab = runOpenedTab(method, result) ?? pinnedTab;
-        results.push({ index, method, ok: true, result });
+        results.push({ index, method, ok: true, latencyMs: Date.now() - startedAt, result });
       } catch (error) {
         const err = error as { code?: string; message?: string };
-        results.push({ index, method, ok: false, error: { code: err.code ?? 'ACTION_TIMEOUT', message: err.message ?? String(error) } });
+        results.push({ index, method, ok: false, latencyMs: Date.now() - startedAt, error: { code: err.code ?? 'ACTION_TIMEOUT', message: err.message ?? String(error) } });
         if (stopOnError) return { ok: false, completed: index, results };
       }
     }

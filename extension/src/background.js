@@ -1,6 +1,6 @@
 import { createCommandRouter } from './router.js';
 import { createPageEvaluator } from './evaluate.js';
-import { unwrapInjectionResult } from './page-result.js';
+import { unwrapInjectionResult, describeInjectionResult } from './page-result.js';
 import { captureFullPage, ensureWindowRenderable } from './screenshot.js';
 import { createNetworkMonitor } from './network-monitor.js';
 import { detectBrowser, createSessionManager, createFocusTracker, bridgeIdentity } from './session.js';
@@ -150,6 +150,11 @@ function splitFrameRef(ref) {
 
 const delay = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
 
+// How long an action waits for a late SPA route change before it is reported as
+// an unreachable tab. Long enough to cover a React commit + history call, short
+// enough that a genuinely dead tab is still reported promptly.
+const NAVIGATION_GRACE_MS = 250;
+
 const ACTION_METHODS = new Set([
   'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select',
   'browser_fill_form', 'browser_upload', 'browser_scroll', 'browser_pointer_move',
@@ -183,6 +188,24 @@ async function tabInfo(tabId) {
     return tab ? { url: tab.url ?? null, status: tab.status ?? null } : null;
   } catch {
     return null;
+  }
+}
+
+// A trivially cheap injected read that only proves the renderer still executes
+// code. It distinguishes "the page is alive but the action's own engine call
+// died" (a stale SPA renderer, a detached React portal) from "the renderer is
+// frozen/discarded", which need different recovery. Never throws.
+async function probePageLiveness(tabId) {
+  try {
+    const hit = await api.scripting.executeScript({
+      target: { tabId },
+      func: () => ({ ready: document.readyState, hasBody: !!document.body, url: location.href })
+    });
+    const value = hit?.[0]?.result;
+    if (!value) return 'no-result';
+    return `alive(${value.ready},body=${value.hasBody})`;
+  } catch (error) {
+    return `probe-failed(${error?.message ?? 'unknown'})`;
   }
 }
 
@@ -370,6 +393,7 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
     throw injectError;
   }
   const outcome = unwrapInjectionResult(result);
+  const layer = describeInjectionResult(result);
   if (outcome.ok) return redact(outcome.value, tabId);
   if (outcome.error) {
     // A page-engine error (1 MB cap, DOM-walk failure, stale ref): show the
@@ -403,8 +427,25 @@ async function callPage(tabId, method, params, attempt = 0, woken = false) {
       return callPage(tabId, method, params, attempt, true);
     }
   }
+  // A SPA route change (React history.replaceState) can land a few ms after the
+  // action's own call already came back empty, so the single check above reads
+  // the old URL and the call is misreported as a dead tab. Re-check once after
+  // a short grace period: a late navigation is still a landed action.
+  if (ACTION_METHODS.has(method)) {
+    await delay(NAVIGATION_GRACE_MS);
+    const settledTab = await tabInfo(tabId);
+    if (navigatedSince(urlBefore, settledTab)) {
+      return { navigated: true, url: settledTab?.url ?? null, revision: 0, note: `The ${method} navigated the tab; read the new page before acting again.` };
+    }
+  }
+  // Diagnose *where* the call died so callers stop guessing. A page that
+  // rendered but never answered (a dead React/SPA renderer) looks identical to
+  // a frozen tab until we probe it directly.
+  const probe = layer === 'empty-after-injection'
+    ? await probePageLiveness(tabId)
+    : null;
   throw Object.assign(
-    new Error(`Page returned no result for ${method}; the tab may be navigating, frozen by Memory Saver, or crashed. ${wokenFlag ? 'The tab was woken but still did not answer — re-run browser_snapshot and retry.' : 'Retry the call; the extension will wake a frozen tab automatically.'}`),
+    new Error(`Page returned no result for ${method}; the tab may be navigating, frozen by Memory Saver, or crashed. Injected layer: ${layer}. Probe: ${probe ?? 'n/a'}. ${wokenFlag ? 'The tab was woken but still did not answer — re-run browser_snapshot and retry.' : 'Retry the call; the extension will wake a frozen tab automatically.'}`),
     { code: 'TAB_NOT_ACCESSIBLE', retryable: !ACTION_METHODS.has(method) }
   );
 }

@@ -354,6 +354,30 @@ test('browser_run executes a batch of steps sequentially and pins the opened tab
   assert.equal(calls[2].params.tabId, 42, 'tab-less steps after browser_open must be pinned to the opened tab');
 });
 
+test('browser_run reports a latencyMs for every step, success or failure', async () => {
+  const bridge = {
+    token: 'test-token',
+    close: async () => undefined,
+    request: async (method: string) => {
+      if (method === 'browser_click') throw Object.assign(new Error('boom'), { code: 'ELEMENT_NOT_FOUND' });
+      return { ok: true };
+    }
+  };
+
+  const result = await callBrowserTool(bridge as never, 'browser_run', {
+    stopOnError: false,
+    steps: [
+      { method: 'browser_snapshot', params: { format: 'digest' } },
+      { method: 'browser_click', params: { selector: 'button' } }
+    ]
+  }) as { results: Array<{ latencyMs?: number }> };
+
+  for (const step of result.results) {
+    assert.equal(typeof step.latencyMs, 'number', 'each step must carry a numeric latencyMs');
+    assert.ok((step.latencyMs as number) >= 0, 'latencyMs must be non-negative');
+  }
+});
+
 test('browser_run stops at the first failing step by default', async () => {
   const calls: string[] = [];
   const bridge = {

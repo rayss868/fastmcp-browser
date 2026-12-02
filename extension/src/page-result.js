@@ -22,3 +22,16 @@ export function unwrapInjectionResult(result) {
   }
   return { ok: false, error: null };
 }
+
+// Tells the caller which layer dropped a call, so a bare "tab is not
+// accessible" can be diagnosed without a guess. An injection that never
+// reached the document (no array at all) is a different failure from one that
+// ran and returned nothing (navigation or a dead renderer), and a page-engine
+// exception is a third.
+export function describeInjectionResult(result) {
+  const first = result?.[0];
+  if (first?.result !== undefined && first?.result !== null) return 'returned';
+  if (first?.error) return 'engine-threw';
+  if (Array.isArray(result)) return 'empty-after-injection';
+  return 'not-injected';
+}

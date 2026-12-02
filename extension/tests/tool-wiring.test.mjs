@@ -192,6 +192,29 @@ test('an action that navigated reports success instead of TAB_NOT_ACCESSIBLE', a
   assert.ok(background.includes('navigated: true'), 'a navigation result must be distinguishable from a plain success');
 });
 
+test('action calls re-check for late SPA navigations after a brief grace window', async () => {
+  // React / modern SPAs can pushState a few ms after an injected call already
+  // came back empty, making the early navigatedSince check miss it. After the
+  // first check the code waits briefly and checks once more; a late route
+  // change is still treated as a landed action.
+  const background = await read('../src/background.js');
+  assert.ok(background.includes('NAVIGATION_GRACE_MS'), 'background must define a navigation grace constant');
+  assert.ok(background.includes('await delay(NAVIGATION_GRACE_MS)'), 'background must wait a grace period for late navigations');
+  assert.ok(background.includes('settledTab') && background.includes('navigatedSince(urlBefore, settledTab)'), 'background must re-check navigation after the grace window');
+  assert.ok(background.includes('async function probePageLiveness('), 'background must have a liveness probe helper');
+});
+
+test('TAB_NOT_ACCESSIBLE carries injection-layer diagnostics for debugging', async () => {
+  // When an injected action returns no result and no error, the raw message is
+  // useless for agents. A diagnostic hint (what layer dropped the call) keeps
+  // the agent from spinning blindly on a frozen renderer.
+  const pageResult = await read('../src/page-result.js');
+  const background = await read('../src/background.js');
+  assert.ok(pageResult.includes('describeInjectionResult'), 'page-result must expose describeInjectionResult');
+  assert.ok(background.includes('describeInjectionResult(result)'), 'background must use the injection diagnostics');
+  assert.ok(background.includes('injectLayer') || background.includes('layer ') || background.includes('Injected layer:') || background.includes('"not-injected"') || background.includes('"empty-after-injection"') || background.includes('"returned"'), 'background must surface the injection layer');
+});
+
 test('browser_image is wired from the router through the page engine and background fetch', async () => {
   const router = await read('../src/router.js');
   const background = await read('../src/background.js');
