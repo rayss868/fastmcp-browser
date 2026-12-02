@@ -61,6 +61,14 @@ globalThis.MutationObserver = class {
   observe() {}
   disconnect() {}
 };
+// The stealth scroller emits raw WheelEvents; the fixture has no DOM classes.
+globalThis.WheelEvent = class {
+  constructor(type, init = {}) {
+    this.type = type;
+    this.deltaY = init.deltaY ?? 0;
+    this.deltaX = init.deltaX ?? 0;
+  }
+};
 
 await import('../src/content/engine.js');
 const engine = globalThis.window.__fastMcp;
@@ -92,6 +100,25 @@ test('a no-op delta comes back with moved:false and a hint, never a silent y:0',
   assert.equal(result.moved, false);
   assert.equal(typeof result.hint, 'string');
   assert.ok(result.hint.length > 0);
+});
+
+test('stealth scroll caps its step count so a large delta cannot stall the call', async () => {
+  // Each step awaits a sleep that Chrome stretches in a background tab, so an
+  // uncapped ceil(delta / 100) made a 1500px stealth scroll take ~15 s and one
+  // call timed out at 15 s outright.
+  let wheelEvents = 0;
+  const originalDispatch = container.dispatchEvent;
+  container.dispatchEvent = () => { wheelEvents += 1; return true; };
+  try {
+    const started = Date.now();
+    const result = await engine.scroll({ stealth: true, y: 1500 });
+    const elapsed = Date.now() - started;
+    assert.ok(wheelEvents <= 8 * 3, `step count must be capped, saw ${wheelEvents} wheel events`);
+    assert.ok(elapsed < 1200, `stealth scroll must not stall, took ${elapsed} ms`);
+    assert.equal(typeof result.moved, 'boolean');
+  } finally {
+    container.dispatchEvent = originalDispatch;
+  }
 });
 
 test('geometry reads the inner scroller when the document is only one viewport tall', () => {

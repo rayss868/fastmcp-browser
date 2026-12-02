@@ -258,7 +258,11 @@ export function createHumanKeyboard({ dispatchKeydown, dispatchKeyup, setValue }
 export function createHumanScroll({ windowRef, config = DEFAULT_CONFIG }) {
   async function scroll(element, deltaY, deltaX = 0) {
     const target = element ?? windowRef;
-    const steps = Math.max(1, Math.ceil(Math.abs(deltaY) / 100));
+    // Cap the step count. Each step awaits a sleep, and Chrome stretches timers
+    // in a background tab to roughly one second, so an uncapped ceil(delta/100)
+    // turned a single 1500px scroll into 15 waits (~15 s) and a 8000px scroll
+    // into 80. The larger per-step delta is imperceptible to the page.
+    const steps = Math.max(1, Math.min(8, Math.ceil(Math.abs(deltaY) / 100) || 1));
 
     for (let i = 0; i < steps; i++) {
       const progress = i / steps;
