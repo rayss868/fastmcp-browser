@@ -31,13 +31,14 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body: |
-            WebExtension builds of FastMCP Browser — the MCP bridge that drives Chrome/Firefox over a loopback WebSocket (34 MCP browser tools).
+            FastMCP Browser v0.11.0 adds a universal CDP fallback for Chromium, a consolidated 20-tool registry, improved virtualized-list scrolling, and clearer SPA action diagnostics.
 
-            ### What's new in v0.7.1
+            ### What's new in v0.11.0
 
-            - **Browser tool inputs are now flexible.** The server accepts numeric parameters (`tabId`, `revision`, `milliseconds`, `timeoutMs`, `stableMs`, `limit`, `steps`, `clickCount`, pointer `x`/`y`, and more) as strings or numbers, so a client that serializes numbers as JSON strings no longer fails validation with `data/tabId must be integer`. All tool schemas are passthrough — unknown keys are not rejected at the client — while the server still validates deliberately.
-            - **Playwright-style selectors are rewritten to CSS.** A locator like `button:button:nth-of-type(1)` is normalized to `button:nth-of-type(1)`; genuine CSS pseudo-classes (`:hover`, `:first-child`) and `text=`/`xpath=`/`host >>> inner` prefixes are untouched.
-            - **`browser_act` forgives a `querySelector(...).click()` expression.** An `expression` passed to `browser_act` by mistake is rewritten into a selector-based click; any other expression gets a clear error pointing at `browser_evaluate` instead of a confusing schema failure.
+            - **Universal `browser_cdp` fallback.** One tool forwards CDP commands and parameters when extension-native tools cannot complete the task. It requires Chrome's install-time `debugger` permission and only works on tabs authorized in the Automation group.
+            - **20-tool MCP registry.** Related controls are consolidated, while single-step methods remain available in `browser_run` and for compatibility.
+            - **More reliable scrolling on virtualized lists.** Container-aware geometry and movement reporting now work with `untilStable` waits for physical scrolling and lazy-loaded content.
+            - **Better SPA action diagnostics.** Late route changes and actions that landed despite a dropped response are reported accurately rather than as inaccessible-tab failures.
 
             ### Install
 

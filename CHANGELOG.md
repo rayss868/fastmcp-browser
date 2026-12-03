@@ -10,17 +10,24 @@ is the source of truth for what changed in each version.
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-03
+
 ### Added
 
-- **`browser_run` per-step latency.** Each step now carries `latencyMs: <number>` so a slow or timing-out call is visible without re-running the sequence.
-- **`TAB_NOT_ACCESSIBLE` diagnostics.** When an injected call returns no result, the error now includes the injection layer (`not-injected`, `returned`, `engine-threw`, `empty-after-injection`) and, when applicable, a lightweight liveness probe (`alive(...)`) so agents can distinguish a frozen tab from a stale SPA renderer.
+- **Universal `browser_cdp` fallback for Chromium.** One tool forwards CDP methods and parameters to an authorized tab when the extension-native tools cannot complete a task. It requires the install-time `debugger` permission and remains restricted to tabs in the Automation group.
+- **Frame-targeted reads.** `browser_inspect` and `browser_evaluate` accept `frameId` so callers can target cross-origin subframes directly.
+- **`browser_run` step latency and access diagnostics.** Results expose per-step `latencyMs`; inaccessible-tab errors identify the injection stage and include a lightweight liveness probe when available.
 
 ### Changed
 
-- **Late SPA navigations recognized for actions.** A React pushState landing a few ms after an action's own call already came back empty used to be misreported as a dead tab. After the first check the code waits 250 ms and checks once more; a late route change is still treated as a landed action returning `navigated: true`.
-- **`belowFold` is honest on container-scrolled pages.** `pageGeometry` read only the window and document, so on a page whose document is exactly one viewport tall while an inner list scrolls (LinkedIn, chat apps) it reported `pageHeight === viewportHeight` and `belowFold:false` even with thousands of pixels still below. It now falls back to the largest scrollable element when that holds more content than the document. The pre-action landing fingerprint includes the same scroll offsets, so a scroll that only moved the container is no longer misread as "nothing happened".
-- **Scrolling a ref now reports its container's movement, not the window's.** On a container-scrolled page (LinkedIn's certifications list, chat apps) `scrollIntoView` pans the inner list while `window.scrollY` stays 0, so the old check reported `moved:false` for a scroll that had worked. The scroll now resolves the nearest scrollable ancestor of the target (one that still has room in the requested direction), compares its `scrollTop`/`scrollLeft` before and after, and returns `container:true` with the real offset. Stealth scroll no longer claims `moved:true` blindly either: it compares the container offset after the synthetic wheel events. Container offsets are assigned with clamping instead of `scrollBy`, whose two incompatible signatures (options object vs dx/dy) produced `NaN` offsets on some engines.
-- **Silent-render drops on heavy SPAs now surface a *hinted success* instead of `TAB_NOT_ACCESSIBLE`.** On pages like LinkedIn's certifications view, `engine.act()` can spend its full 3 s `waitFor(dom_stable)` while React keeps mutating the DOM; Chrome sometimes discards that long promise capture mid-render-tick even though the click already landed. The extension now snapshots a cheap synchronous page fingerprint (ref revision + catalog size + checksum) before every action. When the post-action result comes back empty but the fingerprint moved afterward, it returns a `landed` success with a note so the AI reads the new state rather than double-firing the click or giving up.
+- **Consolidated the MCP registry from 19 to 20 tools.** Single-step and legacy tools remain callable inside `browser_run` and for compatibility.
+- **Scrolling reports real container movement and waits for virtualized lists to settle.** Geometry and landing fingerprints include scrollable containers, stealth scrolling verifies the resulting offset, and `untilStable` can wait for physical scrolling and lazy-loaded content to finish.
+- **Actions recognize late SPA navigations.** A route change that lands shortly after an action is reported as a successful navigation rather than an inaccessible tab.
+
+### Fixed
+
+- **Heavy SPA render drops no longer turn landed actions into errors.** A synchronous page fingerprint detects when an action changed the page even if the browser drops its long-running injected response.
+- **Container-scrolled pages report accurate `belowFold` and scroll results.** Inner-list scrolling is no longer mistaken for an unchanged window.
 
 ## [0.10.0] - 2026-12-01
 
@@ -601,7 +608,9 @@ is the source of truth for what changed in each version.
   added.
 - **0.1.0** (2026-09-23) — first release.
 
-[Unreleased]: https://github.com/rayss868/fastmcp-browser/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/rayss868/fastmcp-browser/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/rayss868/fastmcp-browser/compare/v0.10.0...v0.11.0
+[0.10.0]: https://github.com/rayss868/fastmcp-browser/releases/tag/v0.10.0
 [0.9.0]: https://github.com/rayss868/fastmcp-browser/releases/tag/v0.9.0
 [0.8.0]: https://github.com/rayss868/fastmcp-browser/releases/tag/v0.8.0
 [0.7.1]: https://github.com/rayss868/fastmcp-browser/releases/tag/v0.7.1
