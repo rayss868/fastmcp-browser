@@ -8,6 +8,25 @@ const read = path => readFile(new URL(path, import.meta.url), 'utf8');
 // engine). Miss one and the tool is rejected at runtime with
 // UNSUPPORTED_CAPABILITY despite existing in the registry — a failure no unit
 // test of any single layer would catch.
+test('browser_cdp dispatches arbitrary CDP commands to authorized tabs without method allowlist', async () => {
+  const background = await read('../src/background.js');
+  const router = await read('../src/router.js');
+  const runtime = await read('../src/adapters/runtime.js');
+  assert.ok(router.includes("'browser_cdp'"), 'router must authorize browser_cdp tabs');
+  assert.ok(background.includes('async function browserCdp('), 'background must implement browser_cdp');
+  assert.ok(!background.includes('CDP_METHODS'), 'CDP methods must not be restricted by an allowlist');
+  assert.ok(!background.includes('CDP method is not allowed'), 'CDP must not reject methods via allowlist');
+  assert.ok(background.includes('if (method === \'browser_cdp\') return browserCdp(params)'), 'background must dispatch browser_cdp');
+  assert.ok(!background.includes('debugger.permission.request'), 'debugger permission is not handled as a popup message');
+  assert.ok(!background.includes('debugger_permission_required'), 'debugger permission is install-time, not optional');
+  assert.ok(background.includes('router.authorizedTabs.has(tabId)'), 'CDP must stay within authorized tabs');
+  assert.ok(background.includes("'browser_screenshot', 'browser_image', 'browser_cdp'"), 'CDP must be classified as a foreground operation');
+  assert.ok(background.includes('return withForegroundTab(tabId, () => runCommand(method, params)'), 'foreground operations must restore the previous active tab');
+  assert.ok(runtime.includes('api.permissions.contains'), 'CDP use must check the installed permission before attach');
+  assert.ok(!runtime.includes('permissions.request'), 'runtime must not request the install-time permission again');
+  assert.ok(background.includes('api.debugger.detach(target)'), 'CDP attachment must be detached after each command');
+});
+
 test('browser_find is wired from the command router through to the page engine', async () => {
   const router = await read('../src/router.js');
   const background = await read('../src/background.js');

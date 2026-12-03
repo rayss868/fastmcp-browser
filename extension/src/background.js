@@ -82,7 +82,7 @@ const WAKE_EXEMPT = new Set(['browser_close', 'browser_tabs', 'browser_open', 'b
 // thaws: the workspace adapter's timers are throttled in the background, and a
 // screenshot captures whatever is visible.
 const FOREGROUND_METHODS = new Set([
-  'browser_screenshot', 'browser_image',
+  'browser_screenshot', 'browser_image', 'browser_cdp',
   'browser_workspace_select', 'browser_workspace_write', 'browser_workspace_read'
 ]);
 
@@ -116,6 +116,46 @@ function emit(method, params) {
 
 function failure(message, code = 'INVALID_ARGUMENT') {
   return Object.assign(new Error(message), { code, retryable: false });
+}
+
+async function browserDebuggerGranted() {
+  return browser.family === 'chromium'
+    && typeof api.permissions?.contains === 'function'
+    && await api.permissions.contains({ permissions: ['debugger'] });
+}
+
+async function browserCdp(params) {
+  if (browser.family !== 'chromium' || typeof api.debugger?.sendCommand !== 'function') {
+    throw failure('CDP commands are only available in Chromium.', 'UNSUPPORTED_CAPABILITY');
+  }
+  const tabId = Number(params.tabId);
+  if (!Number.isInteger(tabId)) throw failure('tabId is required.', 'INVALID_ARGUMENT');
+  if (!router.authorizedTabs.has(tabId)) {
+    throw failure(`Tab ${tabId} is not authorized for this session. Call browser_tabs to list and authorize tabs.`, 'PERMISSION_DENIED');
+  }
+  const method = typeof params.method === 'string' ? params.method.trim() : '';
+  if (!method) {
+    throw failure('CDP method is required.', 'INVALID_ARGUMENT');
+  }
+  if (params.params !== undefined && (typeof params.params !== 'object' || params.params === null || Array.isArray(params.params))) {
+    throw failure('CDP params must be a plain object.', 'INVALID_ARGUMENT');
+  }
+  if (!(await browserDebuggerGranted())) {
+    throw failure('The required debugger permission was not granted during installation.', 'PERMISSION_DENIED');
+  }
+  const args = params.params ?? {};
+  const target = { tabId };
+  try {
+    await api.debugger.attach(target, '1.3');
+  } catch (error) {
+    throw failure(`Could not attach CDP to tab ${tabId}: ${error?.message ?? 'unknown error'}`, 'DEBUGGER_ATTACH_FAILED');
+  }
+  try {
+    const result = await api.debugger.sendCommand(target, method, args);
+    return { tabId, method, result };
+  } finally {
+    await api.debugger.detach(target).catch(() => {});
+  }
 }
 
 async function token() {
@@ -1038,6 +1078,7 @@ async function visualSnapshot(params) {
 
 async function command(method, params) {
   const pageMethods = ['browser_snapshot', 'browser_find', 'browser_inventory', 'browser_click', 'browser_fill', 'browser_type', 'browser_press', 'browser_select', 'browser_fill_form', 'browser_wait', 'browser_scroll', 'browser_pointer_move', 'browser_pointer_click', 'browser_pointer_drag', 'browser_act', 'browser_evaluate', 'browser_upload', 'browser_workspace_info', 'browser_workspace_select', 'browser_workspace_write', 'browser_workspace_read', 'browser_state'];
+  if (method === 'browser_cdp') return browserCdp(params);
   if (method === 'browser_wait_for') return waitForPage(Number(params.tabId), params);
   // untilStable is a background-side loop, not a single page call: it repeats
   // scroll + settle + measure until the virtualised list stops growing.
@@ -1070,7 +1111,8 @@ async function command(method, params) {
       const windowId = activeTabId !== null ? (await api.tabs.get(activeTabId)).windowId : (await api.windows.getCurrent()).id;
       windowState = (await api.windows.get(windowId)).state;
     } catch { /* status must survive a missing window */ }
-    return { connected: true, windowState, browser: api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : 'chromium-compatible', capabilities: { tabs: true, dom: true, snapshot: true, inventory: true, screenshot: 'bitmap', image: true, storage: true, cookies: true, upload: true, download: true, evaluate: true, network_observe: 'live-metadata-headers-upload', network_request_body: true, network_response_body: typeof api.webRequest?.filterResponseData === 'function', network_intercept: false, browser_debugger: false, os_pointer: false, tab_groups: typeof api.tabGroups?.update === 'function' ? 'native' : 'logical' } };
+    const debuggerGranted = await browserDebuggerGranted();
+    return { connected: true, windowState, browser: { family: browser.family, ...(api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : {}) }, capabilities: { tabs: true, dom: true, snapshot: true, inventory: true, screenshot: 'bitmap', image: true, storage: true, cookies: true, upload: true, download: true, evaluate: true, network_observe: 'live-metadata-headers-upload', network_request_body: true, network_response_body: typeof api.webRequest?.filterResponseData === 'function', network_intercept: false, browser_debugger: debuggerGranted, cdp_scroll: debuggerGranted, os_pointer: false, tab_groups: typeof api.tabGroups?.update === 'function' ? 'native' : 'logical' } };
   }
   if (method === 'browser_disconnect') return { connected: false };
   throw Object.assign(new Error(`Unsupported capability: ${method}`), { code: 'UNSUPPORTED_CAPABILITY' });
@@ -1132,7 +1174,7 @@ api.runtime.onMessage?.addListener(async message => {
     return {
       connected,
       instance: identity,
-      browser: api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : 'chromium-compatible',
+      browser: { family: browser.family, ...(api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : {}) },
       protocolVersion: 1,
       authorizedTabs: info.tabIds.length,
       session: info,
@@ -1152,7 +1194,8 @@ api.runtime.onMessage?.addListener(async message => {
         network_request_body: true,
         network_response_body: typeof api.webRequest?.filterResponseData === 'function',
         network_intercept: false,
-        browser_debugger: false,
+        browser_debugger: await browserDebuggerGranted(),
+        cdp_scroll: await browserDebuggerGranted(),
         os_pointer: false,
         tab_groups: typeof api.tabGroups?.update === 'function' ? 'native' : 'logical'
       }

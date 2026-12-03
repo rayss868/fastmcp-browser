@@ -13,3 +13,10 @@ for (const target of ['chromium', 'firefox']) {
     }
   });
 }
+
+test('Chromium requests debugger permission at install time', async () => {
+  const manifest = JSON.parse(await readFile(new URL('../manifest.chromium.json', import.meta.url), 'utf8'));
+  assert.ok(manifest.permissions.includes('debugger'));
+  assert.equal(manifest.optional_permissions?.includes('debugger') ?? false, false);
+  assert.equal(manifest.optional_host_permissions, undefined);
+});

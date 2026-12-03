@@ -6,11 +6,11 @@
 
 ![FastMCP Browser banner](docs/banner.png)
 
-**Lightweight MCP server + WebExtension for AI browser automation — no CDP, no debugger, no Playwright.** Your AI drives *your* real browser: same logins, same extensions, every profile.
+**Lightweight MCP server + WebExtension for AI browser automation — no Playwright, WebExtension-first with on-demand CDP fallback.** Your AI drives *your* real browser: same logins, same extensions, every profile.
 
-- **39 MCP tools**, full schema footprint ≈ **17k tokens**
+- **20 MCP tools**, full schema footprint ≈ **10k tokens**
 - **Bridge latency**: median **0.37 ms**, p95 **3.15 ms**, **1,414 req/s** (loopback WebSocket benchmark)
-- **Tests**: server 109/109, extension 268/268, build green for Chromium + Firefox
+- **Tests**: server 125/125, extension 286/286, build green for Chromium + Firefox
 
 ## Teaser
 
@@ -26,7 +26,7 @@ A 30-second walkthrough (1080p): the AI client connects over stdio, the extensio
 
 | | FastMCP Browser | @playwright/mcp | chrome-devtools-mcp | mcp-chrome (extension) |
 |---|---|---|---|---|
-| Control path | WebExtension APIs only — **no CDP, no `chrome.debugger`** | Playwright (CDP under the hood) | Chrome DevTools Protocol | Chrome extension APIs |
+| Control path | WebExtension APIs first + on-demand `browser_cdp` fallback on Chromium (`chrome.debugger` attach/detach per call) | Playwright (CDP under the hood) | Chrome DevTools Protocol | Chrome extension APIs |
 | Browser it drives | **Your real running browser** (Chromium + Firefox) | Launches its own browser instance | Launches/attaches Chrome | Your real Chrome |
 | Logged-in sessions | ✅ automatically — it *is* your profile | ⚠️ needs `--extension` mode or profile copying | ⚠️ attach via remote debugging port | ✅ |
 | Multi-profile | ✅ `browser_instances` + `browser_use_instance` — all profiles stay connected, switch live | ❌ one instance per launch; second profile overwrites | ❌ single attach target | ❌ single Chrome window focus |
@@ -44,10 +44,10 @@ A 30-second walkthrough (1080p): the AI client connects over stdio, the extensio
 ### Where FastMCP wins
 
 1. **Real session, zero setup** — no profile copy, no re-login, no cookie export. Your 2FA, your CAPTCHA state, your wallets, your open tabs.
-2. **No CDP / no `chrome.debugger`** — nothing to attach, nothing for anti-bot layers to see as an automation driver. (Honest caveat: it is still automation on the page — it reduces fingerprints, it is not invisibility.)
-3. **Multi-profile as a first class citizen** — two profiles with the same extension connected at once; `browser_instances` lists them (stable `instanceId`, browser brand, active-tab hint), `browser_use_instance` reroutes the bridge. Playwright MCP needs one process per profile.
+2. **WebExtension-first, on-demand CDP fallback** — normal reads and actions run purely through WebExtension APIs with zero debugger attachment; when a page needs raw CDP (e.g. `Input.synthesizeScrollGesture`, `DOM.*`, `Page.*`, `Runtime.*`), `browser_cdp` attaches `chrome.debugger` to the authorized Chromium tab for that call and detaches immediately afterward (Firefox remains debugger-free).
+3. **Multi-profile as a first class citizen** — two profiles with the same extension connected at once; `browser_instances` lists them (stable `instanceId`, browser brand, active-tab hint, plus `useId` to switch live). Playwright MCP needs one process per profile.
 4. **Persistent session model** — tabs join an `Automation` tab group; the session survives across AI runs and keeps `tabIds` reconciled.
-5. **Tiny context cost** — the *entire* 39-tool schema is ~17k tokens; snapshots return compact `ref` handles instead of raw DOM.
+5. **Tiny context cost** — the *entire* 20-tool schema is ~10k tokens; snapshots return compact `ref` handles instead of raw DOM.
 6. **Loopback-only bridge** — `127.0.0.1:9229`, token-authenticated. No external endpoints, works behind middleware/AI gateways with no proxy config (a known Playwright MCP HTTP/SSE pain point).
 
 ## Benchmark
@@ -70,7 +70,7 @@ Context vs the wider MCP browser landscape:
 | Metric | FastMCP Browser | @playwright/mcp | Notes / source |
 |---|---:|---:|---|
 | Bridge round-trip (median) | **0.374 ms** | n/a (in-process driver) | our loopback benchmark |
-| Schema footprint (all tools) | **~17k tokens / 39 tools** | substantially larger (30 tools, verbose schemas + docs) | measured via `getToolDefinitions()` |
+| Schema footprint (all tools) | **~10k tokens / 20 tools** | substantially larger (30 tools, verbose schemas + docs) | measured via `getToolDefinitions()` |
 | Reported agent-loop token burn | — | **~114k tokens per test run** | community report, Feb 2026 |
 | Browser binaries to install | **0** | 2–3 (Chromium/Firefox/WebKit) | Playwright install weight |
 | Connected profiles | **N (multi-instance)** | 1 per launch | |
@@ -85,9 +85,9 @@ No honest head-to-head end-to-end latency benchmark exists yet between FastMCP a
 │  Claude, etc │                 │  tools → bridge  │   token handshake        │  background SW + content  │
 └──────────────┘                 └──────────────────┘   multi-instance         │  engine (page MAIN world) │
                                     │  bridge.ts        routing + promote      └───────────────────────────┘
-                                    │  tools.ts (39)                                               │
+                                    │  tools.ts (20)                                               │
                                     └─ index.ts (MCP SDK, zod)                                     ▼
-                                                                                    chrome.* APIs, NO CDP
+                                                                           chrome.* APIs + CDP fallback (Chromium)
 ```
 
 - **server/** — TypeScript MCP server (stdio), WebSocket bridge on `127.0.0.1:9229`.
@@ -216,22 +216,23 @@ Steps accept optional annotations — `capture` (name a dataset), `forEach`/`rep
 
 For dynamic sites, don't force the script: the AI can follow `run.jsonl` with the MCP tools and adapt, then re-record to refresh the skill.
 
-## Tool reference (39)
+## Tool reference (20)
+
+The MCP registry exposes 20 consolidated tools (single-step legacy tools like `browser_act`, `browser_click`, `browser_fill`, `browser_scroll`, `browser_pointer`, and `browser_wait_for` remain callable directly or as steps inside `browser_run`):
 
 | Group | Tools |
 |---|---|
-| Connection & status | `browser_connect`, `browser_status`, `browser_disconnect` |
-| **Instance / profile** | `browser_instances`, `browser_use_instance` |
-| Tabs & session | `browser_tabs`, `browser_open`, `browser_close`, `browser_focus` |
-| Read the page | `browser_snapshot` (scoped via `scope`/`selector`/`interactiveOnly`/`maxDepth`, ranked by `goal`/`relevantOnly`), `browser_find` (text or regex lookup that returns only the matching elements with refs), `browser_inventory`, `browser_screenshot` |
-| Interact | `browser_click`, `browser_fill`, `browser_type`, `browser_press`, `browser_select` (native `<select>` or ARIA combobox/listbox), `browser_fill_form` (fills many fields plus an optional submit in one call; fields re-resolve per step), `browser_run` (runs an ordered batch of browser tool calls sequentially in one request and reports a per-step result) |
-| Pointer & scroll | `browser_pointer_move`, `browser_pointer_click`, `browser_pointer_drag` (endpoints are viewport coordinates or element refs; `scrollIntoView:true` scrolls a ref endpoint into view first), `browser_scroll` |
-| Timing | `browser_wait`, `browser_wait_for` (selector / text / dom_stable / network_idle / digest-changes) |
-| Data | `browser_cookies`, `browser_storage`, `browser_download`, `browser_evaluate` (pass `ref` + `revision` to scope the script to one snapshot element, no selector needed) |
+| Connection & status | `browser_status` (`action`: `status` \| `connect` \| `disconnect`) |
+| **Instance / profile** | `browser_instances` (list profiles, or pass `useId` to switch the active bridge target) |
+| Tabs & session | `browser_tab` (`action`: `list` \| `open` \| `close` \| `focus`) |
+| Read the page | `browser_snapshot` (`format`: `compact` \| `digest` \| `text` \| `markdown` \| `aria`, `mode:"visual"`, `frames:true`, `goal`/`relevantOnly`, `delta:true`), `browser_find` (text or regex lookup returning matching elements with refs), `browser_inventory`, `browser_state` (revision, scroll position, captured form values, recent action history), `browser_screenshot` |
+| Interact & batch | `browser_fill_form` (fills multiple fields + optional submit in one call), `browser_run` (runs an ordered batch of tool calls—including `browser_act`, `browser_pointer`, `browser_scroll`, `browser_wait_for`, etc.—sequentially in one request) |
+| Data & framework | `browser_cookies`, `browser_storage`, `browser_download`, `browser_evaluate` (requires `fallback` reason + prior orientation; pass `ref` + `revision` to bind `element`), `browser_inspect` (reads React/Vue/Angular props/components; works even when CSP blocks `eval`) |
 | Upload | `browser_upload` (reads local paths on the host and attaches them natively; `ref` or `selector` optional) |
-| Images | `browser_image` (returns the actual picture so the model can see it — pass `url`, or the `ref`/`selector` of an `<img>` or the label/button wrapping one; reads picture answer choices, diagrams, and charts a snapshot can only name) |
+| Images | `browser_image` (returns the actual picture so the model can see it — pass `url`, or the `ref`/`selector` of an `<img>` or wrapping control) |
 | Network observe | `browser_network` (live request/response headers and bounded upload metadata; Firefox captures up to 64 KB of text response body per request; no blocking or modification) |
-| **Google Workspace** | `browser_workspace_info` (detects Sheets/Docs/Slides and which editing surface exists), `browser_workspace_select` (Sheets: select an A1 range through the Name Box), `browser_workspace_write` (Sheets: write cells through the formula bar; Docs: write text), `browser_workspace_read` (Sheets: CSV export with a formula-bar fallback; Docs: plain-text export) |
+| **Google Workspace** | `browser_workspace` (`action`: `info` \| `select` \| `write` \| `read` — Sheets CSV export / Name Box + formula bar, Docs plain-text export / event-target input) |
+| **CDP fallback** | `browser_cdp` (Chromium only: runs any CDP `method` with optional `params` on an authorized tab, bringing it to the foreground for the call and restoring focus afterward) |
 
 ### Google Sheets and Docs (canvas apps)
 
@@ -349,31 +350,38 @@ The extension popup displays detected capabilities per browser profile:
   "tabs": true,
   "dom": true,
   "snapshot": true,
-  "cookies": true,
-  "screenshot": "bitmap",
   "inventory": true,
+  "screenshot": "bitmap",
+  "image": true,
+  "storage": true,
+  "cookies": true,
   "upload": true,
   "download": true,
   "evaluate": true,
-  "network": "metadata",
-  "network_response_body": "partial",
+  "network_observe": "live-metadata-headers-upload",
+  "network_request_body": true,
+  "network_response_body": false,
   "network_intercept": false,
-  "network_modify": false
+  "browser_debugger": true,
+  "cdp_scroll": true,
+  "os_pointer": false,
+  "tab_groups": "native"
 }
 ```
 
-- **`network_response_body: "partial"`** — Firefox only; Chromium returns `false`. Firefox captures up to 64 KB of text response body per request via `webRequest.filterResponseData()`.
-- **`network_intercept: false`** / **`network_modify: false`** — requests cannot be blocked or modified; the extension is a passive observer.
+- **`network_response_body`** — `true` on Firefox (captures up to 64 KB of text response body per request via `webRequest.filterResponseData()`); `false` on Chromium.
+- **`network_intercept: false`** — requests cannot be blocked or modified; `browser_network` is a passive observer.
+- **`browser_debugger`** — `true` on Chromium when the `debugger` permission is granted at install time (enables `browser_cdp`); `false` on Firefox.
 - **`screenshot: "bitmap"`** — PNG raster capture; set `fullPage: true` to scroll-stitch the entire page into one image.
 
 ## Testing
 
 ```bash
-cd server   && npm test    # build + 97 unit/workflow/security tests
-cd extension && node --test tests/*.test.mjs   # 220 session/router/bridge/network/screenshot/build tests
+cd server    && npm test                       # build + 125 unit/workflow/security tests
+cd extension && node --test tests/*.test.mjs   # 286 session/router/bridge/network/CDP/build tests
 ```
 
-Both suites must be green; extension build also runs bundled-syntax and no-CDP integration checks.
+Both suites must be green; extension tests also verify manifest targets (Chromium with `debugger`, Firefox without) and bundled syntax.
 
 ## Troubleshooting
 
@@ -406,13 +414,13 @@ Both suites must be green; extension build also runs bundled-syntax and no-CDP i
 │   ├── fastmcp-browser-promo.mp4       # full teaser (30s, 1080p, with sound)
 │   └── promo-poster.jpg                # poster frame
 ├── server/
-│   ├── src/        # index.ts (MCP), bridge.ts (multi-instance WS), tools.ts (39 registry)
-│   ├── tests/      # 123 tests
+│   ├── src/        # index.ts (MCP), bridge.ts (multi-instance WS), tools.ts (20 registry)
+│   ├── tests/      # 125 tests
 │   └── benchmarks/ # bridge-benchmark.mjs
 └── extension/
     ├── src/        # background SW, session, router, content engine (refs/snapshot/files)
     ├── assets/     # icon.png + icons/ 16-32-48-128
-    ├── tests/      # 262 tests
+    ├── tests/      # 286 tests
     └── dist/       # build output (gitignored): chromium/ + firefox/  ← load these unpacked
 ```
 

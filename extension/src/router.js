@@ -33,7 +33,8 @@ const TAB_METHODS = new Set([
   'browser_storage',
   'browser_download',
   'browser_upload',
-  'browser_network'
+  'browser_network',
+  'browser_cdp'
 ]);
 
 const BROWSER_METHODS = new Set([

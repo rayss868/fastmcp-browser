@@ -8,7 +8,36 @@ import { startRecording, stopRecording, recordingStatus } from '../dist/src/reco
 
 test('registry exposes only planned tool names', () => {
   assert.deepEqual(getToolDefinitions().map(tool => tool.name), [...TOOL_NAMES]);
-  assert.equal(TOOL_NAMES.length, 19);
+  assert.equal(TOOL_NAMES.length, 20);
+});
+
+test('browser_cdp exposes any CDP command and optional params for authorized tabs', async () => {
+  const tool = getToolDefinitions().find(entry => entry.name === 'browser_cdp');
+  assert.ok(tool, 'browser_cdp missing from the registry');
+  const properties = tool.inputSchema.properties as Record<string, { description?: string; type?: string; const?: string; minLength?: number; additionalProperties?: boolean }>;
+  assert.match(String(properties.tabId?.description), /authorized by browser_tabs/);
+  assert.equal(properties.method?.type, 'string');
+  assert.equal(properties.method?.const, undefined);
+  assert.equal(properties.method?.minLength, 1);
+  assert.equal(properties.params?.type, 'object');
+  assert.equal(properties.params?.additionalProperties, true);
+  assert.deepEqual(tool.inputSchema.required, ['method']);
+
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const bridge = {
+    token: 'test-token',
+    close: async () => undefined,
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      return { ok: true };
+    }
+  };
+  await callBrowserTool(bridge as never, 'browser_cdp', { tabId: 5, method: 'Runtime.evaluate', params: { expression: '1+1' } });
+  await callBrowserTool(bridge as never, 'browser_cdp', { tabId: 5, method: 'Page.reload' });
+  assert.deepEqual(calls, [
+    { method: 'browser_cdp', params: { tabId: 5, method: 'Runtime.evaluate', params: { expression: '1+1' } } },
+    { method: 'browser_cdp', params: { tabId: 5, method: 'Page.reload' } }
+  ]);
 });
 
 test('browser_image reads an image by url or by the ref of an image element', () => {

@@ -56,7 +56,7 @@ export const TOOL_NAMES = [
   'browser_status', 'browser_tab', 'browser_snapshot', 'browser_find', 'browser_inventory', 'browser_state',
   'browser_fill_form', 'browser_run',
   'browser_screenshot', 'browser_image', 'browser_upload', 'browser_network', 'browser_download', 'browser_cookies',
-  'browser_storage', 'browser_evaluate', 'browser_inspect', 'browser_instances', 'browser_workspace'
+  'browser_storage', 'browser_evaluate', 'browser_inspect', 'browser_instances', 'browser_workspace', 'browser_cdp'
 ] as const;
 
 const LEGACY_TOOL_NAMES = [
@@ -76,6 +76,7 @@ export const TOOL_DOCS: Record<string, string> = {
   browser_tab: 'Manage browser tabs inside the Automation group: list open tabs, open a URL, close a tab, or focus a tab.',
   browser_pointer: 'Dispatch raw viewport-coordinate pointer actions (move, click, or drag) in the active tab.',
   browser_workspace: 'Interact with a canvas-backed Google Docs or Google Sheets tab (info, read, write, or select). Load the automating-google-sheets or automating-google-docs skill for full workflow guidance.',
+  browser_cdp: 'Run any Chrome DevTools Protocol (CDP) command on an authorized Chromium tab as a fallback when standard extension tools cannot complete the task. The tool brings the tab to the foreground for the command and restores the prior active tab afterward. Pass any CDP method (e.g. "Input.synthesizeScrollGesture", "Input.dispatchMouseEvent", "DOM.getDocument", "Page.captureScreenshot", "Runtime.evaluate") and optional params object; for Input.synthesizeScrollGesture, negative yDistance moves the page down and positive moves it up. The required debugger permission is granted during installation.',
   browser_tabs: 'List the tabs inside the current Automation group as compact entries (id, title, url, active, groupId, windowId); authorizes exactly those group tabs for this session and revokes anything no longer in the group. Tabs outside the group are never listed and cannot be targeted — the group is the session sandbox. Avoid full:true unless raw tab fields are required — it returns a much larger payload.',
   browser_open: 'Open a URL in the live Automation tab by default. If a tab in the group already shows that URL it is returned as-is (reused:true) without reloading, and a second distinct URL reuses the live tab rather than opening duplicates — pass newTab:true only when you truly need a parallel tab. The result always carries tabs: a compact summary (id, title, url, active) of every tab now open in the group, so you can see what exists and target a tabId instead of opening the same page again. browser_tabs re-lists them later.',
   browser_close: 'Close the given tab and revoke its session authorization so it cannot be targeted again.',
@@ -168,6 +169,11 @@ const schemas: Record<string, JsonSchema> = {
     scrollIntoView: { type: 'boolean', description: 'Scroll each ref endpoint to the middle of the viewport before reading its center.' },
     stealth: { type: 'boolean', description: 'Use stealth pointer trajectory.' }
   }, ['action']),
+  browser_cdp: object({
+    tabId: { ...TAB_ID, description: 'Target tab ID, previously authorized by browser_tabs (omit to use the session default tab).' },
+    method: { type: 'string', minLength: 1, description: 'CDP protocol command name (e.g. "Input.synthesizeScrollGesture", "DOM.getDocument", "Page.captureScreenshot", "Runtime.evaluate").' },
+    params: { type: 'object', additionalProperties: true, description: 'Optional parameters object passed directly to the CDP command.' }
+  }, ['method']),
   browser_workspace: object({
     action: { type: 'string', enum: ['info', 'select', 'write', 'read'], description: 'Workspace operation to perform.' },
     tabId: TAB_ID,
@@ -384,6 +390,7 @@ function timeoutFor(name: string, params: Record<string, unknown>): number {
   if (name === 'browser_screenshot' && params.fullPage === true) return 120000;
   if (name === 'browser_image') return 30000;
   if (name === 'browser_evaluate') return 30000;
+  if (name === 'browser_cdp') return 30000;
   if (name === 'browser_act') return Math.min(120000, Number(params.timeoutMs ?? 3000) + 15000);
   if (name === 'browser_run') return 180000;
   if (name === 'browser_workspace_write') return 120000;

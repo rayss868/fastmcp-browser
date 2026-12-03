@@ -13,6 +13,7 @@ const fields = {
   session: document.querySelector('#session'),
   group: document.querySelector('#group'),
   capabilities: document.querySelector('#capabilities'),
+  debuggerState: document.querySelector('#debugger-state'),
   release: document.querySelector('#release')
 };
 
@@ -91,6 +92,11 @@ function render(status) {
     ? `${group.title} (${group.mode}, ${session.tabIds?.length ?? 0} tabs)`
     : '-';
   fields.capabilities.textContent = JSON.stringify(status.capabilities ?? {}, null, 2);
+  const debuggerAvailable = status.browser?.family === 'chromium' && status.capabilities?.browser_debugger === true;
+  fields.debuggerState.hidden = status.browser?.family !== 'chromium';
+  fields.debuggerState.textContent = debuggerAvailable
+    ? 'CDP commands are enabled for authorized tabs.'
+    : 'The required debugger permission is unavailable. Reinstall or update the Chromium extension and accept its permission prompt.';
 }
 
 async function refresh() {

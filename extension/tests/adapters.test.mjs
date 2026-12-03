@@ -36,7 +36,16 @@ function createApi() {
       }
     },
     downloads: { download: async details => { calls.push(['downloads.download', details]); return 8; } },
-    runtime: { getManifest: () => ({ name: 'Test Browser' }) }
+    permissions: {
+      contains: async permission => { calls.push(['permissions.contains', permission]); return permission.permissions?.includes('debugger') === true; },
+      request: async permission => { calls.push(['permissions.request', permission]); return true; }
+    },
+    debugger: {
+      attach: async (target, version) => { calls.push(['debugger.attach', target, version]); },
+      detach: async target => { calls.push(['debugger.detach', target]); },
+      sendCommand: async (target, method, params) => { calls.push(['debugger.sendCommand', target, method, params]); return { result: true }; }
+    },
+  runtime: { getManifest: () => ({ name: 'Test Browser' }) }
   };
   return { api, calls };
 }
@@ -63,22 +72,49 @@ test('chromium adapter normalizes promise WebExtension APIs', async () => {
   await adapter.downloads.download({ url: 'https://example.com/file' });
 
   assert.equal(calls.length, 16);
-  assert.deepEqual(calls.filter(([name]) => name === 'tabs.create').map(([, details]) => details), [
-    { url: 'https://example.com' },
-    { active: false, url: 'https://background.test' }
-  ]);
-  assert.deepEqual(adapter.capabilities(), {
+  assert.deepEqual(await adapter.capabilities(), {
     tabs: true, dom: true, snapshot: true, inventory: true,
     screenshot: 'bitmap', storage: true, cookies: true, upload: true,
     download: true, evaluate: true, network_observe: 'live-metadata-headers-upload',
     network_request_body: true, network_response_body: false,
-    network_intercept: false, browser_debugger: false, os_pointer: false,
+    network_intercept: false, browser_debugger: true, cdp_scroll: true, os_pointer: false,
+    tab_groups: 'logical'
+  });
+  assert.deepEqual(await adapter.debugger.sendCommand(3, 'Input.synthesizeScrollGesture', { x: 400, y: 400, xDistance: 0, yDistance: -500 }), { result: true });
+  assert.deepEqual(await adapter.debugger.sendCommand(3, 'Runtime.evaluate', { expression: '1' }), { result: true });
+  assert.deepEqual(await adapter.debugger.sendCommand(3, 'Page.reload'), { result: true });
+  await assert.rejects(() => adapter.debugger.sendCommand(3, '   ', {}), error => error.code === 'INVALID_ARGUMENT');
+  await assert.rejects(() => adapter.debugger.sendCommand(3, 'DOM.getDocument', []), error => error.code === 'INVALID_ARGUMENT');
+  const debuggerCalls = calls.filter(([name]) => String(name).startsWith('debugger.'));
+  assert.deepEqual(debuggerCalls, [
+    ['debugger.attach', { tabId: 3 }, '1.3'],
+    ['debugger.sendCommand', { tabId: 3 }, 'Input.synthesizeScrollGesture', { x: 400, y: 400, xDistance: 0, yDistance: -500 }],
+    ['debugger.detach', { tabId: 3 }],
+    ['debugger.attach', { tabId: 3 }, '1.3'],
+    ['debugger.sendCommand', { tabId: 3 }, 'Runtime.evaluate', { expression: '1' }],
+    ['debugger.detach', { tabId: 3 }],
+    ['debugger.attach', { tabId: 3 }, '1.3'],
+    ['debugger.sendCommand', { tabId: 3 }, 'Page.reload', {}],
+    ['debugger.detach', { tabId: 3 }]
+  ]);
+  assert.equal(calls.filter(([name]) => name === 'permissions.request').length, 0);
+  assert.deepEqual(await adapter.capabilities().then(({ browser_debugger, cdp_scroll }) => ({ browser_debugger, cdp_scroll })), { browser_debugger: true, cdp_scroll: true });
+  assert.deepEqual(calls.filter(([name]) => name === 'tabs.create').map(([, details]) => details), [
+    { url: 'https://example.com' },
+    { active: false, url: 'https://background.test' }
+  ]);
+  assert.deepEqual(await adapter.capabilities(), {
+    tabs: true, dom: true, snapshot: true, inventory: true,
+    screenshot: 'bitmap', storage: true, cookies: true, upload: true,
+    download: true, evaluate: true, network_observe: 'live-metadata-headers-upload',
+    network_request_body: true, network_response_body: false,
+    network_intercept: false, browser_debugger: true, cdp_scroll: true, os_pointer: false,
     tab_groups: 'logical'
   });
 
   api.tabs.group = async details => { calls.push(['tabs.group', details]); return 7; };
   api.tabGroups = { update: async (groupId, props) => { calls.push(['tabGroups.update', groupId, props]); return { id: groupId }; } };
-  assert.equal(adapter.capabilities().tab_groups, 'native');
+  assert.equal((await adapter.capabilities()).tab_groups, 'native');
   assert.equal(await adapter.tabs.group({ tabIds: [3] }), 7);
   await adapter.tabs.updateGroup(7, { title: 'Automation' });
 });
@@ -99,9 +135,12 @@ test('firefox adapter exposes the same normalized contract', async () => {
   assert.equal(typeof adapter.storage.local.set, 'function');
   assert.equal(typeof adapter.downloads.download, 'function');
   api.webRequest = { filterResponseData() {} };
-  assert.equal(adapter.capabilities().network_response_body, true);
-  assert.equal(adapter.capabilities().browser_debugger, false);
-  assert.equal(adapter.capabilities().tab_groups, 'logical');
+  assert.equal((await adapter.capabilities()).network_response_body, true);
+  assert.deepEqual(
+    await adapter.capabilities().then(({ browser_debugger, cdp_scroll }) => ({ browser_debugger, cdp_scroll })),
+    { browser_debugger: false, cdp_scroll: false }
+  );
+  assert.equal((await adapter.capabilities()).tab_groups, 'logical');
   await assert.rejects(
     () => adapter.tabs.group({ tabIds: [3] }),
     error => error.code === 'UNSUPPORTED_CAPABILITY'

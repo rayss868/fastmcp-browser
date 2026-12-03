@@ -31,6 +31,11 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     scrollIntoView: z.boolean().optional(),
     stealth: z.boolean().optional()
   }),
+  browser_cdp: z.object({
+    tabId: z.union([z.number().int(), z.string()]).optional().describe('Target authorized browser tab ID (omit to use the session default tab).'),
+    method: z.string().min(1).describe('CDP protocol command name (e.g. "Input.synthesizeScrollGesture", "DOM.getDocument", "Page.captureScreenshot", "Runtime.evaluate").'),
+    params: z.record(z.unknown()).optional().describe('Optional parameters object passed directly to the CDP command.')
+  }),
   browser_workspace: z.object({
     action: z.enum(['info', 'select', 'write', 'read']).describe('Workspace operation to perform.'),
     tabId,

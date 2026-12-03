@@ -9,11 +9,20 @@ const root = resolve(fileURLToPath(new URL('..', import.meta.url)));
 test('status UI is packaged and exposes required fields', async () => {
   const html = await readFile(resolve(root, 'status.html'), 'utf8');
   const script = await readFile(resolve(root, 'src/status.js'), 'utf8');
-  for (const id of ['connection', 'browser', 'profile', 'protocol', 'tabs', 'capabilities', 'release', 'disconnect']) {
+  for (const id of ['connection', 'browser', 'profile', 'protocol', 'tabs', 'capabilities', 'debugger-state', 'release', 'disconnect']) {
     assert.equal(html.includes(`id="${id}"`), true, id);
   }
   assert.match(script, /status\.get/);
   assert.match(script, /browser_disconnect/);
+});
+
+test('status popup reports the installation-time CDP debugger permission', async () => {
+  const html = await readFile(resolve(root, 'status.html'), 'utf8');
+  const script = await readFile(resolve(root, 'src/status.js'), 'utf8');
+  assert.doesNotMatch(html, /id="debugger-permission"/);
+  assert.doesNotMatch(script, /permissions\.request/);
+  assert.match(script, /browser_debugger/);
+  assert.match(script, /CDP commands are enabled/);
 });
 
 test('status popup checks GitHub Releases and only links newer versions', async () => {
