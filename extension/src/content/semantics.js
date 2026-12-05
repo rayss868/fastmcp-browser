@@ -59,7 +59,9 @@ const IMPLICIT_ROLE_BY_TAG = {
 // anything but "false" so the walk does not swallow whole layout wrappers.
 const CANDIDATE_SELECTOR = [
   'button', 'a', 'input', 'textarea', 'select', '[contenteditable="true"]', '[contenteditable=""]', 'label',
-  '[class*="button"]', '[class*="btn"]',
+  '[class*="button"]', '[class*="btn"]', '[class*="cursor-pointer"]',
+  '[aria-expanded]', '[aria-controls]', '[aria-haspopup]', '[aria-pressed]',
+  '[aria-label]:not(main):not(nav):not(section):not(article):not(header):not(footer):not(aside):not(form)',
   '[onclick]', '[tabindex]:not([tabindex="-1"])',
   '[role="button"]', '[role="link"]', '[role="option"]', '[role="menuitem"]', '[role="checkbox"]',
   '[role="radio"]', '[role="switch"]', '[role="tab"]', '[role="combobox"]', '[role="textbox"]', '[role="searchbox"]',
@@ -145,6 +147,17 @@ export function createDomSemantics(documentRef, windowRef) {
     if (tag === 'select') return 'combobox';
     if (tag === 'option') return 'option';
     if (/^h[1-6]$/.test(tag)) return 'heading';
+    if (!IMPLICIT_ROLE_BY_TAG[tag]) {
+      const hasTriggerAttr = element.hasAttribute?.('aria-expanded')
+        || element.hasAttribute?.('aria-controls')
+        || element.hasAttribute?.('aria-haspopup')
+        || element.hasAttribute?.('aria-pressed');
+      if (hasTriggerAttr) return 'button';
+      const hasPointerClass = typeof element.className === 'string' && element.className.includes('cursor-pointer');
+      let hasPointerCursor = false;
+      try { hasPointerCursor = windowRef.getComputedStyle(element)?.cursor === 'pointer'; } catch { hasPointerCursor = false; }
+      if ((hasPointerClass || hasPointerCursor) && name(element)) return 'button';
+    }
     return IMPLICIT_ROLE_BY_TAG[tag] ?? tag;
   }
 
@@ -192,8 +205,46 @@ export function createDomSemantics(documentRef, windowRef) {
     return '';
   }
 
+  const POINTER_SKIP_TAGS = new Set([
+    'html', 'head', 'body', 'script', 'style', 'meta', 'link',
+    'main', 'nav', 'section', 'article', 'header', 'footer', 'aside', 'form',
+    'ul', 'ol', 'table', 'tbody', 'thead', 'svg', 'path'
+  ]);
+  const MAX_POINTER_SCAN = 2500;
+
+  function isGeneralPointerControl(element) {
+    const tag = element.tagName?.toLowerCase?.();
+    if (!tag || POINTER_SKIP_TAGS.has(tag)) return false;
+    if (!visible(element)) return false;
+    const rect = element.getBoundingClientRect();
+    if (rect.width > 600 || rect.height > 240) return false;
+    let cursor = '';
+    try { cursor = windowRef.getComputedStyle(element)?.cursor ?? ''; } catch { cursor = ''; }
+    const hasPointerClass = typeof element.className === 'string' && element.className.includes('cursor-pointer');
+    if (cursor !== 'pointer' && !hasPointerClass) return false;
+    if (typeof element.querySelector === 'function' && element.querySelector('button,a,input,select,textarea,[role="button"],[role="link"]')) {
+      return false;
+    }
+    return Boolean(name(element));
+  }
+
   function candidates() {
-    return deepQueryAll(documentRef, CANDIDATE_SELECTOR).filter(visible);
+    const base = deepQueryAll(documentRef, CANDIDATE_SELECTOR).filter(visible);
+    const seen = new Set(base);
+    const scanRoot = documentRef.body;
+    if (!scanRoot || typeof scanRoot.querySelectorAll !== 'function') return base;
+    let all = [];
+    try { all = scanRoot.querySelectorAll('*'); } catch { return base; }
+    const limit = Math.min(all.length, MAX_POINTER_SCAN);
+    for (let index = 0; index < limit; index += 1) {
+      const element = all[index];
+      if (!element || seen.has(element)) continue;
+      if (isGeneralPointerControl(element)) {
+        seen.add(element);
+        base.push(element);
+      }
+    }
+    return base;
   }
 
   return { visible, role, name, candidates };

@@ -202,6 +202,9 @@ function targetState(element) {
     else if (element.value !== undefined) entry.value = element.value;
     if (tag === 'input' && (type === 'checkbox' || type === 'radio')) entry.checked = Boolean(element.checked);
     if (element.disabled) entry.disabled = true;
+  } else if (['checkbox', 'switch', 'menuitemcheckbox', 'radio', 'menuitemradio'].includes(role)) {
+    const ariaChecked = element.getAttribute?.('aria-checked');
+    if (ariaChecked === 'true' || ariaChecked === 'false') entry.checked = ariaChecked === 'true';
   }
   return entry;
 }
@@ -283,7 +286,7 @@ function boundedText(collapsed, maxChars, offset = 0) {
   if (truncatedByChars) text = text.slice(0, maxChars);
   const truncated = truncatedByLines || truncatedByChars;
   const nextOffset = truncated ? start + text.length : null;
-  return { text, truncated, charCount: collapsed.length, offset: start, ...(nextOffset !== null ? { nextOffset } : {}) };
+  return { text, truncated, charCount: collapsed.length, offset: start, maxChars, ...(nextOffset !== null ? { nextOffset } : {}) };
 }
 
 // The text read the agent should reach for instead of a screenshot. The root is
@@ -323,7 +326,10 @@ function readSnapshot(options = {}, body, kind) {
     text: wrapUntrusted(body.text, marker),
     marker,
     charCount: body.charCount,
-    truncated: body.truncated
+    offset: body.offset,
+    maxChars: body.maxChars,
+    truncated: body.truncated,
+    ...(body.truncated ? { nextOffset: body.nextOffset } : {})
   };
 }
 
@@ -349,13 +355,17 @@ function digestDialog(dialog) {
 // each already carrying a ref, so a caller can act without a snapshot first.
 function buildDigest(input = {}) {
   const limit = Math.max(1, Math.min(Number(input.limit ?? 60) || 60, 200));
+  const offset = Math.max(0, Number(input.offset) || 0);
+  const maxChars = Math.max(200, Math.min(Number(input.maxChars ?? 20000) || 20000, 100000));
   const dialog = dialogRoot();
   // With a modal open the actionable controls live inside it, so scope the walk
   // to the dialog rather than returning the whole page behind it (whose DOM
   // order would otherwise push the dialog's own controls past the limit).
   const entries = discovery.catalogEntries({
-    limit: 400,
+    limit: 2000,
     scope: dialog ? 'dialog' : undefined,
+    ...(input.scope ? { scope: input.scope } : {}),
+    ...(input.selector ? { selector: input.selector } : {}),
     goal: input.goal,
     keywords: input.keywords,
     relevantOnly: input.relevantOnly
@@ -363,13 +373,16 @@ function buildDigest(input = {}) {
   const elements = [];
   const seenCounts = new Map();
   let total = 0;
+  let usedChars = 0;
   for (const { item, element } of entries) {
     if (!DIGEST_INTERACTIVE_ROLES.has(item.role) && item.value === undefined) continue;
+    const currentIndex = total;
     total += 1;
     // Position among same role+name lets a stale ref recover to the right
     // duplicate (e.g. which Likert radio "4") instead of the first match.
     const index = seenCounts.get(`${item.role}|${item.name}`) ?? 0;
     seenCounts.set(`${item.role}|${item.name}`, index + 1);
+    if (currentIndex < offset) continue;
     if (elements.length >= limit) continue;
     const entry = {
       ref: refs.refFor(element, 'e', { role: item.role, name: item.name, index }),
@@ -388,6 +401,8 @@ function buildDigest(input = {}) {
     }
     // Same ARIA state the full snapshot carries, so a digest-only caller learns
     // whether a menu is open or a toggle is pressed without an extra snapshot.
+    const ariaChecked = element.getAttribute?.('aria-checked');
+    if (ariaChecked === 'true') entry.checked = true;
     for (const attr of ['expanded', 'pressed', 'selected', 'invalid', 'current', 'haspopup']) {
       const value = element.getAttribute?.(`aria-${attr}`);
       if (value != null && value !== '' && value !== 'false') entry[attr] = value;
@@ -396,12 +411,16 @@ function buildDigest(input = {}) {
     // radio "a." and "b." with no way to know an image decides the answer.
     const image = discovery.imageInfo(element);
     if (image) Object.assign(entry, image);
+    const entryChars = JSON.stringify(entry).length + 1;
+    if (elements.length > 0 && usedChars + entryChars > maxChars) continue;
+    usedChars += entryChars;
     elements.push(entry);
   }
   // `elementCount` is how many controls exist; `shown` how many fit under the
   // limit. Without this the caller saw a 60-element list next to elementCount
   // 394 and had no way to know the list was cut — so a button past the limit
   // looked absent and the model fell back to browser_evaluate to hunt for it.
+  const hasMore = offset + elements.length < total;
   return {
     url: location.href,
     title: document.title,
@@ -409,7 +428,10 @@ function buildDigest(input = {}) {
     revision: refs.revision,
     elementCount: total,
     shown: elements.length,
-    truncated: total > elements.length,
+    charCount: usedChars,
+    maxChars,
+    truncated: hasMore,
+    ...(hasMore ? { nextOffset: offset + elements.length } : {}),
     geometry: pageGeometry(),
     elements
   };
@@ -445,13 +467,14 @@ function digest(input = {}) {
   // cost that made the session feel slow. A text request on a warm digest reuses
   // the warm control list and only adds the text; the text is never stored in the
   // warm digest, so neither the refresh nor the signature pays for it.
+  const offset = Math.max(0, Number(input.offset) || 0);
   const wantText = input.includeText === true;
   const warm = state.lastDigest;
-  const reusable = warm && !ranked && warm.revision === refs.revision
+  const reusable = warm && !ranked && offset === 0 && warm.revision === refs.revision
     && state.lastDigestLimit === limit && Date.now() - state.digestAt < 3000
     && state.digestInvalidated !== true;
   if (reusable) return wantText ? { ...warm, ...textSnapshot(input) } : warm;
-  const result = buildDigest({ limit, goal: input.goal, keywords: input.keywords, relevantOnly: input.relevantOnly });
+  const result = buildDigest({ limit, offset, scope: input.scope, selector: input.selector, goal: input.goal, keywords: input.keywords, relevantOnly: input.relevantOnly });
   state.lastDigest = result;
   state.lastDigestLimit = limit;
   state.lastDigestSignature = digestSignature(result);
@@ -732,6 +755,10 @@ async function fillForm(input = {}) {
         setter?.call(element, checked);
         element.dispatchEvent(new Event('input', { bubbles: true }));
         element.dispatchEvent(new Event('change', { bubbles: true }));
+      } else if (element.getAttribute?.('role') === 'checkbox' || element.getAttribute?.('role') === 'switch' || element.getAttribute?.('role') === 'menuitemcheckbox') {
+        const desired = typeof value === 'boolean' ? value : !(value === 'false' || value === '0' || value === '' || value == null);
+        const current = element.getAttribute?.('aria-checked') === 'true';
+        if (current !== desired) element.click();
       } else if (element.getAttribute?.('role') === 'radio') {
         // Google Forms uses div[role="radio"], not native <input type="radio">.
         // A radio cannot be unchecked — selecting it checks it.

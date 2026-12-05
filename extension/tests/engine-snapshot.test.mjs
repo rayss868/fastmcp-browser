@@ -109,16 +109,31 @@ test('format:text returns the page text wrapped in untrusted-content boundaries'
   assert.equal(engine.state.lastCatalog.length, nodes.length);
 });
 
-test('format:text honors maxChars and flags truncation', () => {
+test('format:text honors maxChars, exposes nextOffset, and continues at the next chunk', () => {
   const original = globalThis.document.body.innerText;
   globalThis.document.body.innerText = 'A'.repeat(500);
   try {
-    const result = engine.snapshot({ format: 'text', maxChars: 200 });
+    const first = engine.snapshot({ format: 'text', maxChars: 200 });
 
-    assert.ok(result.text.includes('A'.repeat(200)), 'the body must carry the capped text');
-    assert.ok(!result.text.includes('A'.repeat(201)), 'the cap must hold');
-    assert.equal(result.charCount, 500);
-    assert.equal(result.truncated, true);
+    assert.ok(first.text.includes('A'.repeat(200)), 'the body must carry the capped text');
+    assert.ok(!first.text.includes('A'.repeat(201)), 'the cap must hold');
+    assert.equal(first.charCount, 500);
+    assert.equal(first.offset, 0);
+    assert.equal(first.maxChars, 200);
+    assert.equal(first.truncated, true);
+    assert.equal(first.nextOffset, 200);
+
+    const second = engine.snapshot({ format: 'text', maxChars: 200, offset: first.nextOffset });
+    assert.equal(second.offset, 200);
+    assert.equal(second.truncated, true);
+    assert.equal(second.nextOffset, 400);
+    assert.ok(second.text.includes('A'.repeat(200)));
+
+    const third = engine.snapshot({ format: 'text', maxChars: 200, offset: second.nextOffset });
+    assert.equal(third.offset, 400);
+    assert.equal(third.truncated, false);
+    assert.equal(third.nextOffset, undefined);
+    assert.ok(third.text.includes('A'.repeat(100)));
   } finally {
     globalThis.document.body.innerText = original;
   }

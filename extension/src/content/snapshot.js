@@ -2,6 +2,7 @@ import { boundingBox } from './refs.js';
 import { isChromeElement } from './readable.js';
 
 const MAX_RESPONSE_BYTES = 1000000;
+const DEFAULT_MAX_CHARS = 20000;
 const INTERACTIVE_ROLES = new Set([
   'button', 'link', 'textbox', 'combobox', 'checkbox', 'radio', 'switch',
   'tab', 'option', 'menuitem', 'searchbox', 'slider', 'spinbutton'
@@ -190,16 +191,37 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
     return { item, element };
   }
 
+  function estimateItemChars(item, format) {
+    if (format === 'compact') {
+      const valuePart = item.value !== undefined && item.value !== '' ? ` value="${item.value}"` : '';
+      return `- ${item.role} "${item.name}" [ref=${item.ref}]${valuePart}`.length + 1;
+    }
+    if (format === 'aria') {
+      return ariaLine(item, 1).length + 1;
+    }
+    return JSON.stringify(item).length + 1;
+  }
+
   function collect(options) {
     const limit = Number(options.limit) || 0;
+    const offset = Math.max(0, Number(options.offset) || 0);
+    const maxChars = Math.max(200, Math.min(Number(options.maxChars ?? DEFAULT_MAX_CHARS) || DEFAULT_MAX_CHARS, 100000));
     const nameLimit = Number(options.maxNameChars) > 0 ? Number(options.maxNameChars) : undefined;
     const seenCounts = new Map();
+    const all = orderedCandidates(options);
     const entries = [];
-    for (const element of orderedCandidates(options)) {
-      entries.push(describe(element, { ...options, nameLimit }, seenCounts));
+    let usedChars = 0;
+    for (let index = 0; index < all.length; index += 1) {
+      const element = all[index];
+      const described = describe(element, { ...options, nameLimit }, seenCounts);
+      if (index < offset) continue;
+      const itemChars = estimateItemChars(described.item, options.format);
+      if (entries.length > 0 && usedChars + itemChars > maxChars) break;
+      entries.push(described);
+      usedChars += itemChars;
       if (limit > 0 && entries.length >= limit) break;
     }
-    return entries;
+    return { entries, totalCount: all.length, offset, charCount: usedChars, maxChars };
   }
 
   // Nest candidates under their nearest candidate ancestor so the model sees
@@ -245,10 +267,15 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
   }
 
   function snapshot(options = {}) {
-    // keepRefs lets an action attach a post-action snapshot without invalidating
-    // every ref the caller already holds; a plain browser_snapshot still resets.
-    if (!options.keepRefs) refs.reset();
-    const entries = collect(options);
+    const requestedOffset = Math.max(0, Number(options.offset) || 0);
+    // keepRefs lets an action or paginated read (offset > 0) keep existing refs valid;
+    // a fresh page-0 plain browser_snapshot still resets.
+    if (!options.keepRefs && requestedOffset === 0) refs.reset();
+    const { entries, totalCount, offset, charCount, maxChars } = collect(options);
+    const hasMore = offset + entries.length < totalCount;
+    const paging = hasMore
+      ? { totalCount, shown: entries.length, charCount, maxChars, truncated: true, nextOffset: offset + entries.length }
+      : { totalCount, shown: entries.length, charCount, maxChars, truncated: false };
     if (options.format === 'compact') {
       // One line per element carries the same data with far fewer tokens than a
       // JSON object array; the model can read `role "name" [ref=eN]` directly.
@@ -263,6 +290,7 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
         title: documentRef.title,
         revision: refs.revision,
         elementCount: entries.length,
+        ...paging,
         text: lines.join('\n')
       });
     }
@@ -276,6 +304,7 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
         title: documentRef.title,
         revision: refs.revision,
         elementCount: entries.length,
+        ...paging,
         text: renderTree(tree).join('\n')
       });
     }
@@ -284,6 +313,7 @@ export function createSnapshotEngine({ documentRef, refs, semantics, windowRef }
       url: windowRef.location.href,
       title: documentRef.title,
       revision: refs.revision,
+      ...paging,
       elements: entries.map(entry => entry.item)
     });
   }

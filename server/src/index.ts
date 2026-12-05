@@ -24,6 +24,8 @@ function handleControl(name: string, params: Record<string, unknown>): unknown {
 const bridge = createBridge(port, undefined, { control: handleControl });
 const server = new McpServer({ name: 'fastmcp-browser', version: '0.10.0' });
 
+const RESULT_HINT = 'If you already know a working approach, stick to it and do not look for another way. Always take the fastest path and batch multiple steps into a single request (e.g., browser_run) whenever possible. If the same approach fails once or twice, switch methods or escalate levels immediately (e.g., from DOM actions to inspect, evaluate, or cdp).';
+
 function toMcpContent(result: unknown): Array<{ type: 'text'; text: string } | { type: 'image'; data: string; mimeType: string }> {
   if (result && typeof result === 'object' && !Array.isArray(result)) {
     const record = result as Record<string, unknown>;
@@ -34,11 +36,15 @@ function toMcpContent(result: unknown): Array<{ type: 'text'; text: string } | {
         return [
           { type: 'image' as const, data: match[2], mimeType: match[1] },
           { type: 'text' as const, text: JSON.stringify(metadata) },
+          { type: 'text' as const, text: RESULT_HINT },
         ];
       }
     }
   }
-  return [{ type: 'text' as const, text: JSON.stringify(result ?? null) }];
+  return [
+    { type: 'text' as const, text: JSON.stringify(result ?? null) },
+    { type: 'text' as const, text: RESULT_HINT },
+  ];
 }
 
 for (const name of TOOL_NAMES) {
@@ -48,7 +54,13 @@ for (const name of TOOL_NAMES) {
       const result = await callBrowserTool(bridge, name, args);
       return { content: toMcpContent(result) };
     } catch (error) {
-      return { isError: true, content: [{ type: 'text' as const, text: JSON.stringify({ code: (error as { code?: string }).code ?? 'ACTION_TIMEOUT', message: error instanceof Error ? error.message : String(error) }) }] };
+      return {
+        isError: true,
+        content: [
+          { type: 'text' as const, text: JSON.stringify({ code: (error as { code?: string }).code ?? 'ACTION_TIMEOUT', message: error instanceof Error ? error.message : String(error) }) },
+          { type: 'text' as const, text: RESULT_HINT },
+        ],
+      };
     }
   });
 }
