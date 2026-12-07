@@ -443,6 +443,43 @@ test('bridgeIdentity reports a structured profile identity', async () => {
   assert.equal(hint?.title, 'Inbox');
 });
 
+test('multi-agent sessions isolate tabs and native groups per agent id', async () => {
+  const storage = createStorage();
+  const api = createNativeApi(storage);
+  let nextTabId = 100;
+  api.tabs.create = async properties => {
+    const tab = { id: nextTabId++, url: properties.url, active: properties.active, groupId: -1 };
+    api.alive.add(tab.id);
+    return tab;
+  };
+  api.tabs.get = async tabId => {
+    for (const [gid, members] of api.groups) {
+      if (members.has(tabId)) return { id: tabId, groupId: gid };
+    }
+    return { id: tabId, groupId: -1 };
+  };
+  const session = createSessionManager({ api, browser: { family: 'chromium', brand: 'Chrome' } });
+
+  const tabA = await session.openTab('https://a.test', { agent: 'alpha' });
+  const tabB = await session.openTab('https://b.test', { agent: 'beta' });
+  const tabDefault = await session.openTab('https://default.test');
+
+  assert.notEqual(tabA.id, tabB.id);
+  assert.notEqual(tabA.groupId, tabB.groupId);
+  assert.notEqual(tabA.groupId, tabDefault.groupId);
+
+  const listA = await session.listTabs({ agent: 'alpha' });
+  const listB = await session.listTabs({ agent: 'beta' });
+  const listDefault = await session.listTabs();
+
+  assert.deepEqual(listA.map(t => t.id), [tabA.id]);
+  assert.deepEqual(listB.map(t => t.id), [tabB.id]);
+  assert.deepEqual(listDefault.map(t => t.id), [tabDefault.id]);
+  assert.equal((await session.info({ agent: 'alpha' })).group.title, 'Automation · alpha');
+  assert.equal((await session.info({ agent: 'beta' })).group.title, 'Automation · beta');
+  assert.equal((await session.info()).group.title, 'Automation');
+});
+
 test('createFocusTracker follows window focus changes and window-id-none clears focus', async () => {
   const { createFocusTracker } = await import('../src/session.js');
   const listeners = [];

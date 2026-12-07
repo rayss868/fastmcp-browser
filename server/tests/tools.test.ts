@@ -21,7 +21,7 @@ test('browser_cdp exposes any CDP command and optional params for authorized tab
   assert.equal(properties.method?.minLength, 1);
   assert.equal(properties.params?.type, 'object');
   assert.equal(properties.params?.additionalProperties, true);
-  assert.deepEqual(tool.inputSchema.required, ['method']);
+  assert.deepEqual(tool.inputSchema.required, ['method', 'agent']);
 
   const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
   const bridge = {
@@ -48,8 +48,8 @@ test('browser_image reads an image by url or by the ref of an image element', ()
   assert.ok(props.url?.description, 'browser_image.url missing description');
   assert.ok(props.ref?.description, 'browser_image.ref missing description');
   assert.ok(props.selector?.description, 'browser_image.selector missing description');
-  // url/ref/selector are all optional: either an explicit URL or a target ref.
-  assert.deepEqual(image.inputSchema.required, []);
+  // url/ref/selector are all optional: either an explicit URL or a target ref, while agent is required.
+  assert.deepEqual(image.inputSchema.required, ['agent']);
 });
 
 test('browser_run exposes steps and stopOnError for multi-step batching', () => {
@@ -69,7 +69,7 @@ test('browser_fill_form batches fields and an optional submit in one call', () =
   assert.equal(props.fields?.type, 'array');
   assert.ok(props.fields?.description, 'browser_fill_form.fields missing description');
   assert.ok(props.submit?.description, 'browser_fill_form.submit missing description');
-  assert.deepEqual(fillForm.inputSchema.required, ['fields']);
+  assert.deepEqual(fillForm.inputSchema.required, ['fields', 'agent']);
   const items = props.fields.items as { properties: Record<string, { description?: string }>; required: string[] };
   assert.ok(items.properties.ref?.description, 'browser_fill_form.fields[].ref missing description');
   assert.ok(items.properties.selector?.description, 'browser_fill_form.fields[].selector missing description');
@@ -124,7 +124,7 @@ test('browser_evaluate accepts an optional ref and revision, and requires a fall
   assert.ok(props.ref?.description, 'browser_evaluate.ref missing description');
   assert.ok(props.revision?.description, 'browser_evaluate.revision missing description');
   assert.ok(props.fallback?.description, 'browser_evaluate.fallback missing description');
-  assert.deepEqual(evaluate.inputSchema.required, ['expression', 'fallback']);
+  assert.deepEqual(evaluate.inputSchema.required, ['expression', 'fallback', 'agent']);
 });
 
 test('browser_evaluate is gated until the tab is oriented with an extension read', async () => {
@@ -226,7 +226,7 @@ test('documented tools expose described input schema properties', () => {
   const byName = new Map(getToolDefinitions().map(tool => [tool.name, tool]));
   const tab = byName.get('browser_tab')!;
   assert.equal(tab.inputSchema.type, 'object');
-  assert.deepEqual(tab.inputSchema.required, ['action']);
+  assert.deepEqual(tab.inputSchema.required, ['action', 'agent']);
   const tabProps = tab.inputSchema.properties as Record<string, { description?: string }>;
   assert.match(String(tabProps.url?.description), /url/i);
   assert.match(String(tabProps.newTab?.description), /separate background tab/i);
@@ -253,7 +253,7 @@ test('documented tools expose described input schema properties', () => {
   const evaluateProps = evaluate.inputSchema.properties as Record<string, { description?: string }>;
   assert.match(String(evaluateProps.expression?.description), /10000|expression/i);
   assert.match(String(evaluateProps.fallback?.description), /fallback|FALLBACK_REQUIRED/i);
-  assert.deepEqual(evaluate.inputSchema.required, ['expression', 'fallback']);
+  assert.deepEqual(evaluate.inputSchema.required, ['expression', 'fallback', 'agent']);
 });
 
 test('browser_run supports calling internal single-step tools', () => {
@@ -285,7 +285,7 @@ test('registry documents the framework inspect tool', () => {
   const inspectProps = inspect.inputSchema.properties as Record<string, { description?: string }>;
   assert.ok(inspectProps.ref?.description, 'browser_inspect.ref missing description');
   assert.ok(inspectProps.path?.description, 'browser_inspect.path missing description');
-  assert.deepEqual(inspect.inputSchema.required, []);
+  assert.deepEqual(inspect.inputSchema.required, ['agent']);
 });
 
 test('callBrowserTool forwards method and params', async () => {
@@ -581,4 +581,66 @@ test('callBrowserTool stops recording after stopRecording', async () => {
   await callBrowserTool(bridge as never, 'browser_click', { selector: 'button' });
   await new Promise(resolve => setTimeout(resolve, 30));
   await assert.rejects(() => readFile(file, 'utf8'));
+});
+
+test('consolidated routing supports tab reload/back/forward, status extensions, download status, storage scope, and state options', async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const bridge = {
+    token: 'test-token',
+    close: async () => undefined,
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      return { ok: true };
+    }
+  };
+
+  await callBrowserTool(bridge as never, 'browser_tab', { action: 'reload', tabId: 3, bypassCache: true });
+  await callBrowserTool(bridge as never, 'browser_tab', { action: 'back', tabId: 3 });
+  await callBrowserTool(bridge as never, 'browser_tab', { action: 'forward', tabId: 3 });
+  await callBrowserTool(bridge as never, 'browser_status', { action: 'extensions' });
+  await callBrowserTool(bridge as never, 'browser_download', { action: 'status', downloadId: '42', limit: '5' });
+  await callBrowserTool(bridge as never, 'browser_storage', { scope: 'local', action: 'clear', tabId: 3 });
+  await callBrowserTool(bridge as never, 'browser_state', { tabId: 3, clearConsole: true, dialogPolicy: 'dismiss', promptText: 'abc' });
+
+  assert.deepEqual(calls, [
+    { method: 'browser_reload', params: { tabId: 3, bypassCache: true } },
+    { method: 'browser_back', params: { tabId: 3 } },
+    { method: 'browser_forward', params: { tabId: 3 } },
+    { method: 'browser_extensions', params: {} },
+    { method: 'browser_download', params: { action: 'status', downloadId: 42, limit: 5 } },
+    { method: 'browser_storage', params: { scope: 'local', action: 'clear', tabId: 3 } },
+    { method: 'browser_state', params: { tabId: 3, clearConsole: true, dialogPolicy: 'dismiss', promptText: 'abc' } }
+  ]);
+});
+
+test('browser_run forwards top-level agent id and isolates orientation per agent', async () => {
+  const calls: Array<{ method: string; params: Record<string, unknown> }> = [];
+  const bridge = {
+    token: 'test-token',
+    close: async () => undefined,
+    request: async (method: string, params: Record<string, unknown>) => {
+      calls.push({ method, params });
+      return { ok: true };
+    }
+  };
+
+  await callBrowserTool(bridge as never, 'browser_run', {
+    agent: 'worker-1',
+    steps: [
+      { method: 'browser_snapshot', params: { format: 'digest' } },
+      { method: 'browser_click', params: { selector: 'button' } }
+    ]
+  });
+
+  assert.deepEqual(calls, [
+    { method: 'browser_snapshot', params: { agent: 'worker-1', format: 'digest' } },
+    { method: 'browser_click', params: { agent: 'worker-1', selector: 'button' } }
+  ]);
+
+  // worker-1 is oriented on its default tab, but worker-2 must still orient first.
+  await assert.rejects(
+    () => callBrowserTool(bridge as never, 'browser_evaluate', { agent: 'worker-2', expression: '1+1', fallback: 'Need value' }),
+    (err: { code?: string }) => err.code === 'ORIENT_FIRST'
+  );
+  await callBrowserTool(bridge as never, 'browser_evaluate', { agent: 'worker-1', expression: '1+1', fallback: 'Need value' });
 });

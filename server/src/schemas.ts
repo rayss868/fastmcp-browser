@@ -8,13 +8,14 @@ const pageInput = z.object({ tabId, revision, ref, selector }).passthrough();
 
 export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
   browser_connect: z.object({}),
-  browser_status: z.object({ action: z.enum(['status', 'connect', 'disconnect']).optional().describe('Action to perform (default "status").') }),
+  browser_status: z.object({ action: z.enum(['status', 'connect', 'disconnect', 'extensions']).optional().describe('Action to perform (default "status"). Use "extensions" to list installed browser extensions.') }),
   browser_tab: z.object({
-    action: z.enum(['list', 'open', 'close', 'focus']).describe('Tab operation to perform.'),
+    action: z.enum(['list', 'open', 'close', 'focus', 'reload', 'back', 'forward']).describe('Tab operation to perform.'),
     tabId,
     url: z.string().url().optional().describe('Absolute URL to open (for action:"open").'),
     newTab: z.boolean().optional().describe('Open in a separate background tab instead of reusing the live Automation tab.'),
-    full: z.boolean().optional().describe('Return raw tab objects instead of the compact summary (for action:"list").')
+    full: z.boolean().optional().describe('Return raw tab objects instead of the compact summary (for action:"list").'),
+    bypassCache: z.boolean().optional().describe('Bypass the browser cache on reload (for action:"reload").')
   }),
   browser_pointer: z.object({
     action: z.enum(['move', 'click', 'drag']).describe('Pointer operation to perform.'),
@@ -175,9 +176,24 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
   browser_image: z.object({ tabId, url: z.string().optional().describe('Image URL to fetch. Omit to resolve the source from ref or selector.'), ref, revision, selector }),
   browser_upload: z.object({ tabId, ref, revision, selector, paths: z.array(z.string()).min(1).describe('Local file paths read on the MCP host and attached as upload files.') }),
   browser_network: z.object({ tabId, limit: z.union([z.number().int().min(1).max(500), z.string()]).optional().describe('Maximum number of recent live request records to return, including request/response headers and available upload-body data; sensitive headers are omitted, upload body data is capped at 8 KB, and Firefox captures up to 64 KB of text response body per request while Chromium does not capture response bodies.') }),
-  browser_download: z.object({ tabId, url: z.string().url() }),
+  browser_download: z.object({
+    tabId,
+    action: z.enum(['download', 'status']).optional().describe('Operation to perform (default "download"). Use "status" to query recent or specific downloads.'),
+    url: z.string().url().optional().describe('Download URL to save through the browser (required for action:"download").'),
+    filename: z.string().optional().describe('Optional relative filename under the browser Downloads directory.'),
+    saveAs: z.boolean().optional().describe('Prompt the user for a save location (default false).'),
+    downloadId: z.union([z.number().int(), z.string()]).optional().describe('Specific downloadId to inspect (for action:"status").'),
+    limit: z.union([z.number().int().min(1).max(50), z.string()]).optional().describe('Maximum recent downloads to return when downloadId is omitted (for action:"status", default 10).')
+  }),
   browser_cookies: z.object({ tabId, action: z.enum(['get', 'set', 'remove']), cookie: z.record(z.unknown()).optional() }),
-  browser_storage: z.object({ tabId, area: z.enum(['local', 'session']).default('local'), action: z.enum(['get', 'set', 'remove']), key: z.string().optional(), value: z.unknown().optional() }),
+  browser_storage: z.object({
+    tabId,
+    scope: z.enum(['extension', 'local', 'session']).optional().describe('Storage scope: "extension" (default, extension storage area), "local" (page window.localStorage), or "session" (page window.sessionStorage).'),
+    area: z.enum(['local', 'session']).default('local'),
+    action: z.enum(['get', 'set', 'remove', 'clear']),
+    key: z.string().optional(),
+    value: z.unknown().optional()
+  }),
   browser_evaluate: z.object({ tabId, expression: z.string().min(1).max(10000).describe('A single, small JavaScript expression (1-10000 characters) evaluated in the page MAIN world. Last resort: orient with browser_snapshot format:"digest" first, or this is refused with ORIENT_FIRST. Interactions belong in browser_act/browser_click/browser_fill — do not write multi-step scripts, helper libraries, or IIFEs here. With ref, the resolved element is available as `element`.'), fallback: z.string().min(1).describe('Required. One sentence naming what the extension tools could not give you; browser_evaluate is refused with FALLBACK_REQUIRED when this is missing.'), ref, revision, frameId: z.number().int().optional().describe('Optional. Target one subframe by frame ID (e.g. a cross-origin iframe composer). Discover IDs with browser_snapshot frames:true; subframe refs are prefixed <frameId>:eN.' ) }),
   browser_instances: z.object({ useId: z.string().optional().describe('Optional instance id to switch to; omit to list connected browser instances.') }),
   browser_use_instance: z.object({ id: z.string().describe('Instance id returned by browser_instances.') }),
@@ -202,13 +218,20 @@ export const zodSchemas: Record<string, z.ZodObject<any, any, any>> = {
     maxRows: z.union([z.number().int().min(1).max(1000), z.string()]).optional().describe('Formula-bar fallback: maximum rows to walk (default 200).'),
     maxCols: z.union([z.number().int().min(1).max(200), z.string()]).optional().describe('Formula-bar fallback: maximum columns to walk (default 50).')
   }),
-  browser_state: z.object({ tabId })
+  browser_state: z.object({
+    tabId,
+    includeConsole: z.boolean().optional().describe('Include captured console logs, page errors, and native dialogs (default true).'),
+    clearConsole: z.boolean().optional().describe('Clear captured console logs, errors, and dialogs after reading.'),
+    dialogPolicy: z.enum(['accept', 'dismiss']).optional().describe('Configure how future native confirm/prompt dialogs are answered automatically.'),
+    promptText: z.string().optional().describe('Default text returned to future window.prompt calls when dialogPolicy is "accept".')
+  })
 };
 
 const ROUTING_EXEMPT = new Set<string>(['browser_instances', 'browser_use_instance']);
 const TARGET_ZOD = {
   browser: z.string().optional().describe('Target browser brand or family to route this call, for example Chrome, Edge, Brave, chromium, or firefox. Pass this together with profile when more than one browser profile is connected; call browser_instances to see what is available.'),
-  profile: z.string().optional().describe('Target connected extension instance by the profile id or label reported by browser_instances. Pass this together with browser when more than one browser profile is connected.')
+  profile: z.string().optional().describe('Target connected extension instance by the profile id or label reported by browser_instances. Pass this together with browser when more than one browser profile is connected.'),
+  agent: z.string().min(1).describe('Required unique identifier for this agent or task to isolate tabs into a dedicated tab group in multi-agent runs. Choose a distinct name for your current task and keep passing the same agent id on every call.')
 };
 for (const name of Object.keys(zodSchemas)) {
   if (ROUTING_EXEMPT.has(name)) continue;

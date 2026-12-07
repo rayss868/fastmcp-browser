@@ -13,6 +13,7 @@ const api = globalThis.browser ?? globalThis.chrome;
 const PORT = 9229;
 const contentFiles = ['src/content/engine.js'];
 const fingerprintFiles = ['src/content/fingerprint.js'];
+const telemetryFiles = ['src/content/telemetry.js'];
 let socket;
 let connected = false;
 let identity;
@@ -47,22 +48,23 @@ const browser = detectBrowser(typeof navigator === 'undefined' ? '' : navigator.
 const session = createSessionManager({ api, browser });
 const focus = createFocusTracker(api);
 
-async function attachSession(method, result) {
+async function attachSession(method, result, params = {}) {
+  const agent = params?.agent;
   if (method === 'browser_open') {
     const candidate = Array.isArray(result) ? result[0] : (result?.tab ?? result);
     const tabId = Number(typeof candidate === 'number' ? candidate : candidate?.tabId ?? candidate?.id);
-    if (Number.isInteger(tabId)) await session.addTab(tabId);
+    if (Number.isInteger(tabId)) await session.addTab(tabId, { agent });
     return result;
   }
   if (method === 'browser_status' && result && typeof result === 'object' && !Array.isArray(result)) {
-    await session.reconcile();
-    const info = await session.info();
-    router.adopt(info.tabIds);
+    await session.reconcile({ agent });
+    const info = await session.info({ agent });
+    router.adopt(info.tabIds, agent);
     return { ...result, session: info };
   }
   if (method === 'browser_connect') {
-    await session.reconcile();
-    router.adopt((await session.info()).tabIds);
+    await session.reconcile({ agent });
+    router.adopt((await session.info({ agent })).tabIds, agent);
     return result;
   }
   return result;
@@ -89,7 +91,7 @@ const FOREGROUND_METHODS = new Set([
 async function runCommand(method, params) {
   if (method === 'browser_evaluate') return redact(await evaluator.evaluate(params), params.tabId);
   if (method === 'browser_inspect') return redact(await evaluator.inspect(params), params.tabId);
-  return attachSession(method, await command(method, params));
+  return attachSession(method, await command(method, params), params);
 }
 
 const router = createCommandRouter({
@@ -105,7 +107,7 @@ const router = createCommandRouter({
   network: (tabId, limit) => networkMonitor.get(tabId, limit),
   // Reconcile first: info() can return a stale membership, and auto-resolving
   // to a tab that has since left the group would authorize it outside the sandbox.
-  resolveTabId: async () => (await session.reconcile()).tabIds[0]
+  resolveTabId: async params => (await session.reconcile({ agent: params?.agent })).tabIds[0]
 });
 
 function send(ws, payload) { ws.send(JSON.stringify(payload)); }
@@ -170,7 +172,7 @@ async function inject(tabId, target = {}) {
   // Fingerprint patches are top-frame only: a subframe has no reason to see them
   // and injecting there multiplies the cost of every call.
   try {
-    await api.scripting.executeScript({ target: { tabId, frameIds: target.frameIds ?? [0] }, world: 'MAIN', files: fingerprintFiles });
+    await api.scripting.executeScript({ target: { tabId, frameIds: target.frameIds ?? [0] }, world: 'MAIN', files: [...fingerprintFiles, ...telemetryFiles] });
   } catch {
     // Firefox < 128 or older Chromium may not support world: 'MAIN' — skip gracefully.
   }
@@ -393,6 +395,27 @@ async function tabNeedsForeground(tabId) {
   }
 }
 
+// Serialize foreground-borrowing operations per window so concurrent sub-agents
+// cannot steal active-tab focus from each other during screenshots, CDP, or tab thaw.
+const windowForegroundLocks = new Map();
+
+async function withWindowForegroundLock(windowId, fn) {
+  const prev = windowForegroundLocks.get(windowId) ?? Promise.resolve();
+  let release;
+  const next = new Promise(resolve => { release = resolve; });
+  const chained = prev.then(() => next, () => next);
+  windowForegroundLocks.set(windowId, chained);
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (windowForegroundLocks.get(windowId) === chained) {
+      windowForegroundLocks.delete(windowId);
+    }
+  }
+}
+
 // The whole "borrow the tab, then give it back" contract lives here: bring the
 // tab forward only when it is frozen, discarded, minimized, or the caller needs
 // unthrottled timers, run the command, and hand the foreground back in a
@@ -401,18 +424,19 @@ async function withForegroundTab(tabId, run, { force = false } = {}) {
   if (!Number.isInteger(tabId)) return run();
   const state = await tabNeedsForeground(tabId);
   if (!state) return run();
-  const { tab, win, hidden, needed } = state;
-  const previousId = await activeTabIn(tab.windowId);
-  if (needed || force) {
+  const { tab, hidden, needed } = state;
+  if (!(needed || force)) return run();
+  return withWindowForegroundLock(tab.windowId, async () => {
+    const previousId = await activeTabIn(tab.windowId);
     if (hidden) await api.windows.update(tab.windowId, { state: 'normal' });
     await api.tabs.update(tab.id, { active: true });
     if (needed) await waitForThaw(tab.id);
-  }
-  try {
-    return await run();
-  } finally {
-    await restoreIfStillForward(previousId, tab.id, tab.windowId);
-  }
+    try {
+      return await run();
+    } finally {
+      await restoreIfStillForward(previousId, tab.id, tab.windowId);
+    }
+  });
 }
 
 async function wakeTab(tabId) {
@@ -695,16 +719,17 @@ async function waitForPage(tabId, params) {
 }
 
 async function tabs(method, params) {
+  const agent = params?.agent;
   if (method === 'browser_tabs') {
-    await session.reconcile();
-    return session.listTabs();
+    await session.reconcile({ agent });
+    return session.listTabs({ agent });
   }
   if (method === 'browser_open') {
-    const tab = await session.openTab(String(params.url), { newTab: params.newTab === true });
+    const tab = await session.openTab(String(params.url), { newTab: params.newTab === true, agent });
     // Report the whole group alongside the opened tab so the model knows what
     // is already open (id, title, url) and reuses tabs instead of opening
     // duplicates; reused:true flags that the URL was already loaded.
-    const summary = (await session.listTabs()).map(t => ({
+    const summary = (await session.listTabs({ agent })).map(t => ({
       id: t.id,
       title: String(t.title ?? '').slice(0, 100),
       url: String(t.url ?? '').slice(0, 200),
@@ -714,6 +739,22 @@ async function tabs(method, params) {
   }
   if (method === 'browser_close') return api.tabs.remove(Number(params.tabId));
   if (method === 'browser_focus') return api.tabs.update(Number(params.tabId), { active: true });
+  if (method === 'browser_reload') {
+    const tabId = Number(params.tabId);
+    const bypassCache = params.bypassCache === true;
+    await api.tabs.reload(tabId, { bypassCache });
+    return { reloaded: true, tabId, bypassCache };
+  }
+  if (method === 'browser_back') {
+    const tabId = Number(params.tabId);
+    await api.tabs.goBack(tabId);
+    return { navigated: 'back', tabId };
+  }
+  if (method === 'browser_forward') {
+    const tabId = Number(params.tabId);
+    await api.tabs.goForward(tabId);
+    return { navigated: 'forward', tabId };
+  }
   throw Object.assign(new Error(`Unsupported tab method: ${method}`), { code: 'UNSUPPORTED_CAPABILITY' });
 }
 
@@ -917,6 +958,55 @@ async function cookies(params) {
 }
 
 async function storage(params) {
+  const scope = params.scope ?? 'extension';
+  if (scope === 'local' || scope === 'session') {
+    const tabId = Number(params.tabId);
+    if (!Number.isInteger(tabId)) throw failure('tabId is required for page storage access.');
+    const hits = await api.scripting.executeScript({
+      target: { tabId },
+      func: input => {
+        const store = input.scope === 'session' ? window.sessionStorage : window.localStorage;
+        if (input.action === 'get') {
+          if (typeof input.key === 'string' && input.key) {
+            return { scope: input.scope, key: input.key, value: store.getItem(input.key) };
+          }
+          const entries = {};
+          let totalChars = 0;
+          let truncated = false;
+          for (let i = 0; i < store.length; i += 1) {
+            if (i >= 200 || totalChars >= 100000) { truncated = true; break; }
+            const k = store.key(i);
+            if (k === null) continue;
+            const v = store.getItem(k) ?? '';
+            totalChars += k.length + v.length;
+            entries[k] = v;
+          }
+          return { scope: input.scope, entries, count: store.length, truncated };
+        }
+        if (input.action === 'set') {
+          if (!input.key) throw new Error('Storage key is required for set.');
+          const serialized = typeof input.value === 'string' ? input.value : JSON.stringify(input.value ?? '');
+          store.setItem(input.key, serialized);
+          return { changed: true, scope: input.scope, key: input.key };
+        }
+        if (input.action === 'remove') {
+          if (!input.key) throw new Error('Storage key is required for remove.');
+          store.removeItem(input.key);
+          return { changed: true, scope: input.scope, key: input.key };
+        }
+        if (input.action === 'clear') {
+          store.clear();
+          return { cleared: true, scope: input.scope };
+        }
+        throw new Error(`Unsupported storage action: ${String(input.action)}`);
+      },
+      args: [{ scope, action: params.action, key: params.key ?? null, value: params.value }]
+    });
+    const out = hits?.[0]?.result;
+    if (!out) throw failure('Could not access page storage.', 'TAB_NOT_ACCESSIBLE');
+    return redact(out, tabId);
+  }
+
   const areaName = params.area ?? 'local';
   const area = api.storage[areaName];
   if (!area) throw Object.assign(new Error(`Unsupported storage area: ${areaName}`), { code: 'UNSUPPORTED_CAPABILITY' });
@@ -937,10 +1027,36 @@ async function storage(params) {
     return { changed: true, key: params.key };
   }
 
+  if (params.action === 'clear') {
+    await area.clear();
+    return { cleared: true, area: areaName };
+  }
+
   throw failure(`Unsupported storage action: ${String(params.action)}`);
 }
 
 async function download(params) {
+  if (params.action === 'status') {
+    const query = params.downloadId !== undefined
+      ? { id: Number(params.downloadId) }
+      : { orderBy: ['-startTime'], limit: Math.min(50, Math.max(1, Number(params.limit) || 10)) };
+    const items = await api.downloads.search(query);
+    return {
+      downloads: (items ?? []).map(item => ({
+        id: item.id,
+        url: item.url,
+        filename: item.filename,
+        state: item.state,
+        paused: Boolean(item.paused),
+        bytesReceived: item.bytesReceived,
+        totalBytes: item.totalBytes,
+        error: item.error ?? null,
+        startTime: item.startTime ?? null,
+        endTime: item.endTime ?? null,
+        mime: item.mime ?? null
+      }))
+    };
+  }
   const url = String(params.url ?? '');
   if (!url) throw failure('Download URL is required.');
   const details = { url };
@@ -1093,13 +1209,49 @@ async function command(method, params) {
     if (app?.app === 'sheets' && app.id) return readSheetCsv(params);
     if (app?.app === 'docs' && app.id) return readDocText(params);
   }
+  if (method === 'browser_state') {
+    const tabId = Number(params.tabId);
+    const base = await callPage(tabId, 'browser_state', params);
+    let telemetry = null;
+    if (params.includeConsole !== false) {
+      try {
+        const hits = await api.scripting.executeScript({
+          target: { tabId, frameIds: [0] },
+          world: 'MAIN',
+          func: opts => globalThis.__fastMcpTelemetry?.read?.(opts) ?? null,
+          args: [{ clear: params.clearConsole === true, dialogPolicy: params.dialogPolicy, promptText: params.promptText }]
+        });
+        telemetry = hits?.[0]?.result ?? null;
+      } catch {
+        telemetry = null;
+      }
+    }
+    return redact(telemetry ? { ...base, ...telemetry } : base, tabId);
+  }
   if (pageMethods.includes(method)) return callPage(Number(params.tabId), method, params);
   if (method === 'browser_screenshot') return screenshot(params);
   if (method === 'browser_image') return image(params);
   if (method === 'browser_cookies') return cookies(params);
   if (method === 'browser_storage') return storage(params);
   if (method === 'browser_download') return download(params);
-  if (['browser_tabs', 'browser_open', 'browser_close', 'browser_focus'].includes(method)) return tabs(method, params);
+  if (['browser_tabs', 'browser_open', 'browser_close', 'browser_focus', 'browser_reload', 'browser_back', 'browser_forward'].includes(method)) return tabs(method, params);
+  if (method === 'browser_extensions') {
+    if (typeof api.management?.getAll !== 'function') {
+      throw failure('Extension management API is not available.', 'UNSUPPORTED_CAPABILITY');
+    }
+    const items = await api.management.getAll();
+    return {
+      extensions: (items ?? []).map(ext => ({
+        id: ext.id,
+        name: ext.name,
+        shortName: ext.shortName ?? null,
+        version: ext.version,
+        enabled: Boolean(ext.enabled),
+        type: ext.type,
+        installType: ext.installType
+      }))
+    };
+  }
   if (method === 'browser_status' || method === 'browser_connect') {
     // windowState lets a caller preflight a screenshot: captureVisibleTab only
     // paints a window the OS is rendering, so "minimized"/"hidden" means the
@@ -1112,7 +1264,7 @@ async function command(method, params) {
       windowState = (await api.windows.get(windowId)).state;
     } catch { /* status must survive a missing window */ }
     const debuggerGranted = await browserDebuggerGranted();
-    return { connected: true, windowState, browser: { family: browser.family, ...(api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : {}) }, capabilities: { tabs: true, dom: true, snapshot: true, inventory: true, screenshot: 'bitmap', image: true, storage: true, cookies: true, upload: true, download: true, evaluate: true, network_observe: 'live-metadata-headers-upload', network_request_body: true, network_response_body: typeof api.webRequest?.filterResponseData === 'function', network_intercept: false, browser_debugger: debuggerGranted, cdp_scroll: debuggerGranted, os_pointer: false, tab_groups: typeof api.tabGroups?.update === 'function' ? 'native' : 'logical' } };
+    return { connected: true, windowState, browser: { family: browser.family, ...(api.runtime.getBrowserInfo ? await api.runtime.getBrowserInfo() : {}) }, capabilities: { tabs: true, dom: true, snapshot: true, inventory: true, screenshot: 'bitmap', image: true, storage: true, page_storage: true, cookies: true, upload: true, download: true, download_status: true, console: true, dialogs: true, management: typeof api.management?.getAll === 'function', evaluate: true, network_observe: 'live-metadata-headers-upload', network_request_body: true, network_response_body: typeof api.webRequest?.filterResponseData === 'function', network_intercept: false, browser_debugger: debuggerGranted, cdp_scroll: debuggerGranted, os_pointer: false, tab_groups: typeof api.tabGroups?.update === 'function' ? 'native' : 'logical' } };
   }
   if (method === 'browser_disconnect') return { connected: false };
   throw Object.assign(new Error(`Unsupported capability: ${method}`), { code: 'UNSUPPORTED_CAPABILITY' });

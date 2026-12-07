@@ -27,6 +27,9 @@ const PAGE_METHODS = new Set([
 const TAB_METHODS = new Set([
   'browser_close',
   'browser_focus',
+  'browser_reload',
+  'browser_back',
+  'browser_forward',
   'browser_screenshot',
   'browser_image',
   'browser_cookies',
@@ -40,6 +43,7 @@ const TAB_METHODS = new Set([
 const BROWSER_METHODS = new Set([
   'browser_connect',
   'browser_status',
+  'browser_extensions',
   'browser_tabs',
   'browser_open',
   'browser_disconnect',
@@ -83,8 +87,43 @@ function summarizeTabs(result) {
   return Array.isArray(result) ? result.map(summarizeTab) : result;
 }
 
+function agentKeyOf(params) {
+  return typeof params?.agent === 'string' && params.agent.trim() ? params.agent.trim() : 'default';
+}
+
 export function createCommandRouter({ execute, capabilities = {}, resolveTabId, network = () => [] }) {
   const authorizedTabs = new Set();
+  const agentTabs = new Map();
+
+  function syncUnion() {
+    authorizedTabs.clear();
+    for (const set of agentTabs.values()) {
+      for (const id of set) authorizedTabs.add(id);
+    }
+  }
+
+  function setForAgent(key, items) {
+    const set = new Set();
+    rememberTabs(set, items);
+    agentTabs.set(key, set);
+    syncUnion();
+  }
+
+  function addForAgent(key, items) {
+    let set = agentTabs.get(key);
+    if (!set) {
+      set = new Set();
+      agentTabs.set(key, set);
+    }
+    rememberTabs(set, items);
+    syncUnion();
+  }
+
+  function deleteTab(tabId) {
+    if (!Number.isInteger(tabId)) return;
+    for (const set of agentTabs.values()) set.delete(tabId);
+    syncUnion();
+  }
 
   return {
     authorizedTabs,
@@ -104,19 +143,22 @@ export function createCommandRouter({ execute, capabilities = {}, resolveTabId, 
       }
 
       if ((PAGE_METHODS.has(method) || TAB_METHODS.has(method)) && !Number.isInteger(tabIdOf(params.tabId)) && resolveTabId) {
-        const resolved = await resolveTabId();
+        const resolved = await resolveTabId(params);
         if (Number.isInteger(tabIdOf(resolved))) {
           params = { ...params, tabId: tabIdOf(resolved) };
           authorizedTabs.add(tabIdOf(resolved));
         }
       }
 
+      const key = agentKeyOf(params);
       if (PAGE_METHODS.has(method) || TAB_METHODS.has(method)) {
         const tabId = tabIdOf(params.tabId);
         if (!Number.isInteger(tabId)) {
           throw routerError('tabId is required.', 'INVALID_ARGUMENT');
         }
-        if (!authorizedTabs.has(tabId)) {
+        const scoped = key !== 'default' ? agentTabs.get(key) : null;
+        const allowed = scoped ? scoped.has(tabId) : authorizedTabs.has(tabId);
+        if (!allowed) {
           throw routerError(
             `Tab ${tabId} is not authorized for this session. Call browser_tabs to list and authorize tabs.`,
             'PERMISSION_DENIED'
@@ -135,30 +177,34 @@ export function createCommandRouter({ execute, capabilities = {}, resolveTabId, 
       if (context.signal?.aborted) throw cancellationError();
 
       if (method === 'browser_tabs') {
-        // browser_tabs returns exactly the group membership, so replace rather
-        // than accumulate: a tab dragged out of the group loses authorization.
-        authorizedTabs.clear();
-        rememberTabs(authorizedTabs, result);
+        // browser_tabs returns this agent's group membership, so replace only
+        // this agent's set without revoking tabs owned by other agents.
+        setForAgent(key, result);
       }
-      if (method === 'browser_open') rememberTabs(authorizedTabs, [result]);
-      if (method === 'browser_close') authorizedTabs.delete(tabIdOf(params.tabId));
+      if (method === 'browser_open') addForAgent(key, [result]);
+      if (method === 'browser_close') deleteTab(tabIdOf(params.tabId));
 
       if (method === 'browser_tabs' && params.full !== true) return summarizeTabs(result);
       return result;
     },
 
-    adopt(tabIds) {
-      // The group is the source of truth: replace the set so tabs no longer in
-      // the group are revoked, not just added to.
-      authorizedTabs.clear();
-      rememberTabs(authorizedTabs, (Array.isArray(tabIds) ? tabIds : [tabIds]).map(value => ({ id: value })));
+    adopt(tabIds, agent) {
+      // The group is the source of truth for that agent: replace only its set
+      // so tabs no longer in the group are revoked without touching other agents.
+      setForAgent(agentKeyOf({ agent }), (Array.isArray(tabIds) ? tabIds : [tabIds]).map(value => ({ id: value })));
     },
 
     revoke(tabId) {
-      authorizedTabs.delete(tabIdOf(tabId));
+      deleteTab(tabIdOf(tabId));
     },
 
-    clear() {
+    clear(agent) {
+      if (agent !== undefined) {
+        agentTabs.delete(agentKeyOf({ agent }));
+        syncUnion();
+        return;
+      }
+      agentTabs.clear();
       authorizedTabs.clear();
     }
   };

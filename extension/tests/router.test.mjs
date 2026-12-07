@@ -164,6 +164,37 @@ test('browser_tabs keeps raw tab data when full is true', async () => {
   assert.deepEqual(tabs[0], raw);
 });
 
+test('router isolates authorized tabs per agent across concurrent browser_tabs and adopt calls', async () => {
+  const byAgent = { a: [{ id: 10 }], b: [{ id: 20 }] };
+  const router = createCommandRouter({
+    execute: async (method, params) => {
+      if (method === 'browser_tabs') return byAgent[params.agent] ?? [];
+      return { method, tabId: params.tabId, agent: params.agent };
+    },
+    resolveTabId: async params => byAgent[params.agent]?.[0]?.id
+  });
+
+  await router.handle('browser_tabs', { agent: 'a' });
+  await router.handle('browser_tabs', { agent: 'b' });
+
+  // Agent a's tab must remain authorized after agent b listed its tabs.
+  const resA = await router.handle('browser_click', { agent: 'a' });
+  const resB = await router.handle('browser_click', { agent: 'b' });
+  assert.equal(resA.tabId, 10);
+  assert.equal(resB.tabId, 20);
+
+  // Agent a cannot target agent b's tab.
+  await assert.rejects(
+    () => router.handle('browser_click', { agent: 'a', tabId: 20 }),
+    error => error.code === 'PERMISSION_DENIED'
+  );
+
+  // adopt for agent b must not revoke agent a's tab.
+  router.adopt([21], 'b');
+  assert.equal((await router.handle('browser_click', { agent: 'a', tabId: 10 })).tabId, 10);
+  assert.equal((await router.handle('browser_click', { agent: 'b', tabId: 21 })).tabId, 21);
+});
+
 test('tab permission error explains how to authorize existing tabs', async () => {
   const router = createCommandRouter({ execute: async () => ({ OK: true }) });
 

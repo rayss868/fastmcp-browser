@@ -50,7 +50,7 @@ export function normalizeSelector(selector: string): string {
 const INT_FIELDS = new Set([
   'tabId', 'revision', 'buttons', 'clickCount', 'maxDepth', 'limit',
   'maxChars', 'maxNameChars', 'outlineLimit', 'timeoutMs', 'stableMs',
-  'milliseconds', 'maxRows', 'maxCols'
+  'milliseconds', 'maxRows', 'maxCols', 'downloadId'
 ]);
 // `steps` is an integer on browser_pointer_drag but an array of tool calls on
 // browser_run, so it cannot be in the unconditional set above.

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "FastMCP Browser",
-  "description": "Extension-native browser automation bridge without CDP.",
+  "description": "Extension-native browser automation bridge.",
   "permissions": [
     "storage",
     "tabs",
@@ -11,7 +11,8 @@
     "activeTab",
     "alarms",
     "webRequest",
-    "webRequestFilterResponse"
+    "webRequestFilterResponse",
+    "management"
   ],
   "host_permissions": [
     "<all_urls>"

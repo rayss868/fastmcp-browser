@@ -93,6 +93,39 @@ No honest head-to-head end-to-end latency benchmark exists yet between FastMCP a
 - **server/** — TypeScript MCP server (stdio), WebSocket bridge on `127.0.0.1:9229`.
 - **extension/** — MV3 WebExtension for Chromium & Firefox; semantic snapshot engine injected into the page MAIN world.
 
+## Copy prompt for your agent
+
+Paste this into Claude, ChatGPT, or any AI agent to have it set up FastMCP Browser for you automatically:
+
+```
+Set up FastMCP Browser on my machine so I can use it as an MCP server.
+
+Steps:
+1. Clone https://github.com/rayss868/fastmcp-browser
+2. In the `server/` folder, run `npm install` then `npm run build`
+3. Add the MCP server to my client config (.mcp.json or equivalent):
+   {
+     "mcpServers": {
+       "fastmcp-browser": {
+         "command": "node",
+         "args": ["/ABSOLUTE/PATH/TO/fastmcp-browser/server/dist/src/index.js"],
+         "env": { "FASTMCP_PORT": "9229" }
+       }
+     }
+   }
+   Replace /ABSOLUTE/PATH/TO/ with the actual path where you cloned the repo.
+4. Load the browser extension:
+   - Chromium/Edge/Brave: go to chrome://extensions → Load unpacked → select the `extension/dist/chromium` folder
+     (build it first with `node build.mjs` inside the `extension/` folder, or download the .zip from GitHub Releases)
+   - Firefox: go to about:debugging → Load Temporary Add-on → select `extension/dist/firefox/manifest.json`
+5. Restart my MCP client so it picks up the new server.
+6. Verify the setup by calling `browser_status` — it should return the connected session.
+```
+
+> **Tip:** If you prefer a pre-built extension, download the `.xpi` (Firefox) or `.zip` (Chromium) from [GitHub Releases](https://github.com/rayss868/fastmcp-browser/releases) and skip the `node build.mjs` step.
+
+---
+
 ## Quick start
 
 ### Requirements

@@ -10,6 +10,20 @@ is the source of truth for what changed in each version.
 
 ## [Unreleased]
 
+### Added
+
+- **Console logs, page errors, and native dialog telemetry in `browser_state`.** Injects a MAIN-world collector (`telemetry.js`) that captures `console.log`/`info`/`warn`/`error`, `error`/`unhandledrejection` events, and `alert`/`confirm`/`prompt` dialogs with configurable `dialogPolicy` (`accept` | `dismiss`), `promptText`, and `clearConsole`.
+- **Page `localStorage` and `sessionStorage` access in `browser_storage`.** Adds `scope` (`extension` | `local` | `session`) and `action: "clear"` so agents can inspect and modify web page storage with automatic redaction.
+- **Tab navigation actions in `browser_tab`.** Adds `reload` (with optional `bypassCache`), `back`, and `forward`.
+- **Download status tracking in `browser_download`.** Adds `action: "status"` (with `downloadId` / `limit`) alongside `filename` and `saveAs` options for `action: "download"`.
+- **Read-only extension listing in `browser_status`.** Grants the `management` permission in both Chromium and Firefox manifests and adds `action: "extensions"` to list installed browser extensions.
+- **Result guidance hint on MCP responses.** Appends `RESULT_HINT` to tool results and errors to encourage sticking with working approaches, batching steps via `browser_run`, and switching or escalating methods quickly on repeated failure.
+- **Required per-agent tab isolation for multi-agent runs.** Adds a required `agent` identifier to all non-exempt MCP tool schemas so each agent gets its own isolated tab list and dedicated `Automation · <agent>` tab group, per-agent `browser_evaluate` orientation state, `browser_run` forwarding, and an `[agent: "..."]` reminder appended to every tool response.
+
+### Changed
+
+- **Simplified extension manifest description.** Updated `manifest.chromium.json` and `manifest.firefox.json` descriptions to `"Extension-native browser automation bridge."`.
+
 ## [0.11.0] - 2026-12-03
 
 ### Added

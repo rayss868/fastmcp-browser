@@ -17,14 +17,23 @@ function createId() {
   return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+function normalizeAgent(agent) {
+  return typeof agent === 'string' && agent.trim() ? agent.trim() : 'default';
+}
+
 export function createSessionManager({
   api,
   browser = { family: 'chromium', brand: 'Unknown' },
   storageKey = SESSION_STORAGE_KEY,
   groupTitle = DEFAULT_GROUP_TITLE
 }) {
-  let session = null;
+  const sessions = new Map();
   let loading = null;
+  let loaded = false;
+
+  function groupTitleFor(agentKey) {
+    return agentKey === 'default' ? groupTitle : `${groupTitle} · ${agentKey}`;
+  }
 
   function supportsNativeGroups() {
     return (
@@ -38,39 +47,82 @@ export function createSessionManager({
   }
 
   async function persist() {
-    await api.storage.local.set({
-      [storageKey]: {
-        id: session.id,
-        groupId: session.groupId,
-        groupTitle: session.groupTitle,
-        tabIds: [...session.tabIds]
-      }
-    });
+    const def = sessions.get('default');
+    const agents = {};
+    for (const [key, s] of sessions.entries()) {
+      if (key === 'default') continue;
+      agents[key] = {
+        id: s.id,
+        groupId: s.groupId,
+        groupTitle: s.groupTitle,
+        tabIds: [...s.tabIds]
+      };
+    }
+    const payload = {
+      id: def?.id ?? createId(),
+      groupId: def?.groupId ?? null,
+      groupTitle: def?.groupTitle ?? groupTitle,
+      tabIds: def ? [...def.tabIds] : []
+    };
+    if (Object.keys(agents).length > 0) payload.agents = agents;
+    await api.storage.local.set({ [storageKey]: payload });
   }
 
-  async function ensure() {
-    if (session) return session;
+  async function loadAll() {
+    if (loaded) return;
     if (loading) return loading;
     loading = (async () => {
       const stored = await api.storage.local.get([storageKey]);
       const saved = stored?.[storageKey];
-      session = saved?.id
+      sessions.set('default', saved?.id
         ? {
+            agent: 'default',
             id: saved.id,
             groupId: Number.isInteger(saved.groupId) ? saved.groupId : null,
             groupTitle: saved.groupTitle ?? groupTitle,
-            tabIds: Array.isArray(saved.tabIds) ? saved.tabIds : []
+            tabIds: Array.isArray(saved.tabIds) ? saved.tabIds : [],
+            browser
           }
-        : { id: createId(), groupId: null, groupTitle, tabIds: [] };
-      // family is detected live on every run; storage is per-browser anyway
-      session.browser = browser;
-      return session;
+        : { agent: 'default', id: createId(), groupId: null, groupTitle, tabIds: [], browser });
+      if (saved?.agents && typeof saved.agents === 'object') {
+        for (const [key, entry] of Object.entries(saved.agents)) {
+          if (!entry || typeof entry !== 'object') continue;
+          sessions.set(key, {
+            agent: key,
+            id: entry.id ?? createId(),
+            groupId: Number.isInteger(entry.groupId) ? entry.groupId : null,
+            groupTitle: entry.groupTitle ?? groupTitleFor(key),
+            tabIds: Array.isArray(entry.tabIds) ? entry.tabIds : [],
+            browser
+          });
+        }
+      }
+      loaded = true;
     })();
     try {
-      return await loading;
+      await loading;
     } finally {
       loading = null;
     }
+  }
+
+  async function ensure(agent) {
+    await loadAll();
+    const agentKey = normalizeAgent(agent);
+    let s = sessions.get(agentKey);
+    if (!s) {
+      s = {
+        agent: agentKey,
+        id: createId(),
+        groupId: null,
+        groupTitle: groupTitleFor(agentKey),
+        tabIds: [],
+        browser
+      };
+      sessions.set(agentKey, s);
+    }
+    s.browser = browser;
+    return s;
   }
 
   // Memory Saver discards background tabs, and a discarded tab answers every
@@ -91,9 +143,8 @@ export function createSessionManager({
     }
   }
 
-  async function groupTab(tabId) {
+  async function groupTab(tabId, s) {
     if (!supportsNativeGroups()) return;
-    const s = session;
     try {
       if (s.groupId === null) {
         s.groupId = await api.tabs.group({ tabIds: [tabId] });
@@ -135,10 +186,10 @@ export function createSessionManager({
   return {
     mode,
 
-    async openTab(url, { newTab = false } = {}) {
+    async openTab(url, { newTab = false, agent } = {}) {
       const operation = opening.then(async () => {
-        const s = await ensure();
-        const groupTabs = await this.listTabs();
+        const s = await ensure(agent);
+        const groupTabs = await this.listTabs({ agent });
         // A URL already loaded in the group is reused as-is — no create, no
         // navigation, so the model revisiting a page does not reload it and a
         // second site does not clobber the first tab.
@@ -164,7 +215,7 @@ export function createSessionManager({
         // (and the model) needs the tab's own identity: a fresh tab reports
         // groupId -1 until grouping lands, so read it back instead of returning
         // the create() snapshot that still says "outside the Automation group".
-        if (Number.isInteger(tabId)) await this.addTab(tabId);
+        if (Number.isInteger(tabId)) await this.addTab(tabId, { agent });
         if (Number.isInteger(tabId)) {
           try {
             const live = await api.tabs.get(tabId);
@@ -180,18 +231,18 @@ export function createSessionManager({
       return operation;
     },
 
-    async addTab(tabId) {
-      const s = await ensure();
+    async addTab(tabId, { agent } = {}) {
+      const s = await ensure(agent);
       if (!Number.isInteger(tabId)) return infoOf(s);
       if (!s.tabIds.includes(tabId)) s.tabIds.push(tabId);
-      await groupTab(tabId);
+      await groupTab(tabId, s);
       await keepAlive(tabId);
       await persist();
       return infoOf(s);
     },
 
-    async reconcile() {
-      const s = await ensure();
+    async reconcile({ agent } = {}) {
+      const s = await ensure(agent);
       const before = `${s.groupId ?? ''}:${s.tabIds.join(',')}`;
       try {
         const openTabs = await api.tabs.query({});
@@ -221,8 +272,8 @@ export function createSessionManager({
 
     // Only tabs inside the session group are ever exposed to the bridge; tabs
     // outside it are invisible and therefore cannot be targeted.
-    async listTabs() {
-      const s = await ensure();
+    async listTabs({ agent } = {}) {
+      const s = await ensure(agent);
       const openTabs = await api.tabs.query({});
       if (supportsNativeGroups() && s.groupId !== null) {
         return openTabs.filter(tab => tab.groupId === s.groupId);
@@ -231,18 +282,20 @@ export function createSessionManager({
       return openTabs.filter(tab => managed.has(tab.id));
     },
 
-    async info() {
-      return infoOf(await ensure());
+    async info({ agent } = {}) {
+      return infoOf(await ensure(agent));
     }
   };
 
   function infoOf(s) {
-    return {
+    const out = {
       sessionId: s.id,
       browser: s.browser,
       group: { title: s.groupTitle, id: s.groupId, mode: mode() },
       tabIds: [...s.tabIds]
     };
+    if (s.agent && s.agent !== 'default') out.agent = s.agent;
+    return out;
   }
 }
 
