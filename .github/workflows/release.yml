@@ -31,14 +31,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           body: |
-            FastMCP Browser v0.11.0 adds a universal CDP fallback for Chromium, a consolidated 20-tool registry, improved virtualized-list scrolling, and clearer SPA action diagnostics.
+            FastMCP Browser v0.12.0 adds console/error/dialog telemetry, page storage access, tab navigation, download status tracking, extension listing, per-agent tab isolation, and result guidance hints.
 
-            ### What's new in v0.11.0
+            ### What's new in v0.12.0
 
-            - **Universal `browser_cdp` fallback.** One tool forwards CDP commands and parameters when extension-native tools cannot complete the task. It requires Chrome's install-time `debugger` permission and only works on tabs authorized in the Automation group.
-            - **20-tool MCP registry.** Related controls are consolidated, while single-step methods remain available in `browser_run` and for compatibility.
-            - **More reliable scrolling on virtualized lists.** Container-aware geometry and movement reporting now work with `untilStable` waits for physical scrolling and lazy-loaded content.
-            - **Better SPA action diagnostics.** Late route changes and actions that landed despite a dropped response are reported accurately rather than as inaccessible-tab failures.
+            - **Console/error/dialog telemetry in `browser_state`.** Captures `console.log/warn/error`, unhandled rejections, and `alert`/`confirm`/`prompt` dialogs via an injected MAIN-world collector with configurable `dialogPolicy`.
+            - **Page storage access in `browser_storage`.** New `scope` (`extension` | `local` | `session`) and `action: "clear"` let agents read and modify `localStorage`/`sessionStorage` with automatic redaction.
+            - **Tab navigation in `browser_tab`.** New `reload` (with optional `bypassCache`), `back`, and `forward` actions.
+            - **Download status tracking in `browser_download`.** New `action: "status"` with `downloadId`/`limit`; `filename` and `saveAs` options added to `action: "download"`.
+            - **Extension listing in `browser_status`.** New `action: "extensions"` lists installed browser extensions via the `management` permission (Chromium + Firefox).
+            - **Result guidance hint.** Every tool result and error now includes a `RESULT_HINT` to help agents stay on track, batch steps, and escalate faster on failure.
+            - **Per-agent tab isolation.** A required `agent` identifier on all non-exempt tools gives each agent its own tab list and dedicated `Automation · <agent>` tab group.
 
             ### Install
 
