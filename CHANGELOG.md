@@ -10,6 +10,8 @@ is the source of truth for what changed in each version.
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-07
+
 ### Added
 
 - **Console logs, page errors, and native dialog telemetry in `browser_state`.** Injects a MAIN-world collector (`telemetry.js`) that captures `console.log`/`info`/`warn`/`error`, `error`/`unhandledrejection` events, and `alert`/`confirm`/`prompt` dialogs with configurable `dialogPolicy` (`accept` | `dismiss`), `promptText`, and `clearConsole`.
