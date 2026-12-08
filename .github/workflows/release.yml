@@ -27,29 +27,19 @@ jobs:
           zip -r fastmcp-browser-extension-firefox.zip firefox
           (cd firefox && zip -r ../fastmcp-browser-extension-firefox.xpi .)
           python -c "import zipfile; z = zipfile.ZipFile('fastmcp-browser-extension-firefox.xpi'); assert z.testzip() is None and 'manifest.json' in z.namelist()"
+      - name: Extract changelog for this version
+        id: changelog
+        run: |
+          VERSION="${{ github.ref_name }}"
+          BARE="${VERSION#v}"
+          # Extract the block between ## [X.Y.Z] and the next ## heading
+          BODY=$(awk "/^## \[$BARE\]/{found=1; next} found && /^## /{exit} found{print}" CHANGELOG.md)
+          # Write to a file to avoid shell quoting issues
+          printf '%s' "$BODY" > /tmp/release_body.md
       - name: Create GitHub Release with extension archives
         uses: softprops/action-gh-release@v2
         with:
-          body: |
-            FastMCP Browser v0.12.0 adds console/error/dialog telemetry, page storage access, tab navigation, download status tracking, extension listing, per-agent tab isolation, and result guidance hints.
-
-            ### What's new in v0.12.0
-
-            - **Console/error/dialog telemetry in `browser_state`.** Captures `console.log/warn/error`, unhandled rejections, and `alert`/`confirm`/`prompt` dialogs via an injected MAIN-world collector with configurable `dialogPolicy`.
-            - **Page storage access in `browser_storage`.** New `scope` (`extension` | `local` | `session`) and `action: "clear"` let agents read and modify `localStorage`/`sessionStorage` with automatic redaction.
-            - **Tab navigation in `browser_tab`.** New `reload` (with optional `bypassCache`), `back`, and `forward` actions.
-            - **Download status tracking in `browser_download`.** New `action: "status"` with `downloadId`/`limit`; `filename` and `saveAs` options added to `action: "download"`.
-            - **Extension listing in `browser_status`.** New `action: "extensions"` lists installed browser extensions via the `management` permission (Chromium + Firefox).
-            - **Result guidance hint.** Every tool result and error now includes a `RESULT_HINT` to help agents stay on track, batch steps, and escalate faster on failure.
-            - **Per-agent tab isolation.** A required `agent` identifier on all non-exempt tools gives each agent its own tab list and dedicated `Automation · <agent>` tab group.
-
-            ### Install
-
-            Unzip an archive and load it unpacked:
-            - **Chromium** (`fastmcp-browser-extension-chromium.zip`) → `chrome://extensions` → Load unpacked → the `chromium` folder
-            - **Firefox** (`fastmcp-browser-extension-firefox.zip`) → `about:debugging` → Load Temporary Add-on → `firefox/manifest.json`
-
-            The Firefox `.xpi` has `manifest.json` at the archive root. It is unsigned; standard Firefox release builds require a Mozilla-signed add-on for permanent installation. LibreWolf and Firefox Developer Edition/Nightly may allow unsigned add-ons when signature enforcement is disabled.
+          body_path: /tmp/release_body.md
           files: |
             extension/dist/fastmcp-browser-extension-chromium.zip
             extension/dist/fastmcp-browser-extension-firefox.zip
